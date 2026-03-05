@@ -1,0 +1,26 @@
+Filename,Exposure (sec),Cooling,Door,Lights,Laser %,Saturated,488LP,500LP,Camera temp (C)
+125657,1,Air,Open,On,0.00,Y,N,N,-20
+125910,1,Air,Closed,On,0.00,N,N,N,-20
+130012,10,Air,Closed,On,0.00,N,N,N,-20
+130117,1,Air,Closed,Off,0.00,N,N,N,-20
+130219,10,Air,Closed,Off,0.00,N,N,N,-20
+130346,60,Air,Closed,Off,0.00,N,N,N,-20
+130529,60,Air,Closed,On,0.00,N,N,N,-20
+131233,1,Water,Closed,Off,0.00,N,N,N,-35
+131314,10,Water,Closed,Off,0.00,N,N,N,-35
+131443,60,Water,Closed,Off,0.00,N,N,N,-35
+131740,60,Water,Closed,Off,0.00,N,Y,N,-35
+131834,10,Water,Closed,Off,0.00,N,Y,N,-35
+131924,1,Water,Closed,Off,0.00,N,Y,N,-35
+132812,1,Water,Closed,Off,0.10,N,N,N,-35
+132846,10,Water,Closed,Off,0.10,N,N,N,-35
+133012,60,Water,Closed,Off,0.10,N,N,N,-35
+133054,1,Water,Closed,Off,0.10,N,Y,N,-35
+133143,10,Water,Closed,Off,0.10,N,Y,N,-35
+133313,60,Water,Closed,Off,0.10,N,Y,N,-35
+133642,60,Water,Closed,Off,0.10,N,Y,Y,-35
+133740,10,Water,Closed,Off,0.10,N,Y,Y,-35
+133757,1,Water,Closed,Off,0.10,N,Y,Y,-35
+133916,60,Water,Closed,Off,0.00,N,Y,Y,-35
+134001,10,Water,Closed,Off,0.00,N,Y,Y,-35
+134018,1,Water,Closed,Off,0.00,N,Y,Y,-35
