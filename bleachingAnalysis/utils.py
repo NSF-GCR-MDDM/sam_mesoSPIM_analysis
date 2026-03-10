@@ -135,7 +135,27 @@ def getClustersDBSCAN(threshold_mask,min_cluster_size = 20,eps=7, min_samples=5)
   coords_kept = coords_kept[min_size_mask]
   labels_kept = labels_kept[min_size_mask]
 
-  return coords_kept,labels_kept
+  # Extend coords by 1 pixel in all directions
+  offsets = [(1,-1), (1,0), (1,1),
+             (0,-1), (0,0), (0,1), 
+             (-1,-1),(-1,0),(-1,1)]
+  extended_coords = np.array([coord + offset for coord in coords_kept for offset in offsets])
+  extended_labels = np.repeat(labels_kept, len(offsets))
+
+  # Remove duplicates points
+  _, unique_indices = np.unique(extended_coords, axis=0, return_index=True)
+  coords_kept = extended_coords[unique_indices]
+  labels_kept = extended_labels[unique_indices]
+
+  # Clip to image boundaries
+  h, w = threshold_mask.shape
+  in_bounds = (coords_kept[:, 0] >= 0) & (coords_kept[:, 0] < h) & \
+              (coords_kept[:, 1] >= 0) & (coords_kept[:, 1] < w)
+  coords_kept = coords_kept[in_bounds]
+  labels_kept = labels_kept[in_bounds]
+
+  return coords_kept, labels_kept
+
 
 def writeClustersToROOT(output_path, coords_kept, labels_kept, img_sub, img_raw):
     unique_labels = np.unique(labels_kept)
