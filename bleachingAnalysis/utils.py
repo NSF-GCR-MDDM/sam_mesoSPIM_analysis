@@ -130,7 +130,7 @@ def getClustersDBSCAN(threshold_mask,min_cluster_size = 20,eps=7, min_samples=5)
   cluster_sizes = np.array(cluster_sizes)
 
   #Filter clusters by size
-  valid_cluster_labels = unique_labels[(cluster_sizes>min_cluster_size)] 
+  valid_cluster_labels = unique_labels[(cluster_sizes>=min_cluster_size)] 
   min_size_mask = np.isin(labels_kept, valid_cluster_labels)
   coords_kept = coords_kept[min_size_mask]
   labels_kept = labels_kept[min_size_mask]
