@@ -135,26 +135,43 @@ def getClustersDBSCAN(threshold_mask,min_cluster_size = 20,eps=7, min_samples=5)
   coords_kept = coords_kept[min_size_mask]
   labels_kept = labels_kept[min_size_mask]
 
-  # Extend coords by 1 pixel in all directions
-  offsets = [(1,-1), (1,0), (1,1),
-             (0,-1), (0,0), (0,1), 
-             (-1,-1),(-1,0),(-1,1)]
-  extended_coords = np.array([coord + offset for coord in coords_kept for offset in offsets])
-  extended_labels = np.repeat(labels_kept, len(offsets))
+  return coords_kept,labels_kept
 
-  # Remove duplicates points
-  _, unique_indices = np.unique(extended_coords, axis=0, return_index=True)
-  coords_kept = extended_coords[unique_indices]
-  labels_kept = extended_labels[unique_indices]
+def dilateClusters(coords,labels,h=4096,w=2304,dilate_size=2):
+  unique_labels = np.unique(labels)
 
-  # Clip to image boundaries
-  h, w = threshold_mask.shape
-  in_bounds = (coords_kept[:, 0] >= 0) & (coords_kept[:, 0] < h) & \
-              (coords_kept[:, 1] >= 0) & (coords_kept[:, 1] < w)
-  coords_kept = coords_kept[in_bounds]
-  labels_kept = labels_kept[in_bounds]
+  #Extend coords by dilate_size pixels in all directions for each cluster separately
+  coords_kept_dilated = []
+  labels_kept_dilated = []
 
-  return coords_kept, labels_kept
+  for label in unique_labels:
+    cluster_coords = coords[labels == label]
+
+    ymin = max(0, np.min(cluster_coords[:, 0]) - dilate_size)
+    ymax = min(h, np.max(cluster_coords[:, 0]) + dilate_size + 1)
+    xmin = max(0, np.min(cluster_coords[:, 1]) - dilate_size)
+    xmax = min(w, np.max(cluster_coords[:, 1]) + dilate_size + 1)
+
+    cluster_mask = np.zeros((ymax - ymin, xmax - xmin), dtype=bool)
+    cluster_mask[cluster_coords[:, 0] - ymin, cluster_coords[:, 1] - xmin] = True
+    cluster_mask = ndimage.binary_dilation(cluster_mask, structure=np.ones((2*dilate_size+1, 2*dilate_size+1), dtype=bool))
+
+    cluster_coords_dilated = np.column_stack(np.nonzero(cluster_mask))
+    cluster_coords_dilated[:, 0] += ymin
+    cluster_coords_dilated[:, 1] += xmin
+    cluster_labels_dilated = np.full(len(cluster_coords_dilated), label)
+
+    coords_kept_dilated.append(cluster_coords_dilated)
+    labels_kept_dilated.append(cluster_labels_dilated)
+
+  if len(coords_kept_dilated) > 0:
+    coords = np.vstack(coords_kept_dilated)
+    labels = np.concatenate(labels_kept_dilated)
+  else:
+    coords = np.empty((0, 2), dtype=int)
+    labels = np.empty((0,), dtype=int)
+
+  return coords, labels
 
 
 def writeClustersToROOT(output_path, coords_kept, labels_kept, img_sub, img_raw):
@@ -223,30 +240,47 @@ def integrateClusters(coords,labels,img):
   centroid_xs = []
   centroid_ys = []
   integrals = []
- 
+  sizes = []
+  peak_values = []
+
   for label in unique_labels:
     mask = (labels == label)
     pts = coords[mask]
     intensities = img[pts[:,0], pts[:,1]]
 
-    if intensities.sum()==0:
-      centroid_xs.append(np.mean(pts[:, 1]))
-      centroid_ys.append(np.mean(pts[:, 0]))
-      integrals.append(0)
+    integral = intensities.sum()
+    size = len(pts[:,0])
+
+    weights = np.clip(intensities, 0, None)
+
+    if weights.sum() == 0:
+      centroid_xs.append(np.nan)
+      centroid_ys.append(np.nan)
     else:
-      w = intensities / intensities.sum()
+      w = weights / weights.sum()
       centroid_xs.append(np.sum(pts[:,1] * w))
       centroid_ys.append(np.sum(pts[:,0] * w))
-      integrals.append(intensities.sum())
 
-  return unique_labels,centroid_xs,centroid_ys,integrals
+    peak_values.append(intensities.max())
+    integrals.append(integral)
+    sizes.append(size)
+
+  return unique_labels, centroid_xs, centroid_ys, integrals, sizes, peak_values
 
 def interpolateBgnds(theta):
   frame=theta[0]
   bgnd_mask=theta[1]
+  sigma = 25
+  
+  # Blur only valid pixels via normalized convolution
+  smoothed_frame = frame.copy().astype(np.float32)
+  smoothed_frame[~bgnd_mask] = 0
+  blurred_vals = ndimage.gaussian_filter(smoothed_frame, sigma=sigma)
+  blurred_weights = ndimage.gaussian_filter(bgnd_mask.astype(np.float32), sigma=sigma)
+  smoothed_frame = blurred_vals / blurred_weights
 
   interp_frame_x = frame.copy()
-  for i,row in enumerate(frame):
+  for i,row in enumerate(smoothed_frame):
     xs = np.arange(0,len(row))
     valid_xs = xs[bgnd_mask[i,:]]
     valid_vals = row[bgnd_mask[i,:]]
@@ -255,7 +289,7 @@ def interpolateBgnds(theta):
     interp_frame_x[i, ~bgnd_mask[i,:]] = missing_vals
 
   interp_frame_y = frame.copy()
-  for j, col in enumerate(frame.T):
+  for j, col in enumerate(smoothed_frame.T):
     ys = np.arange(len(col))
     valid_ys = ys[bgnd_mask[:, j]]
     valid_vals = col[bgnd_mask[:, j]]
