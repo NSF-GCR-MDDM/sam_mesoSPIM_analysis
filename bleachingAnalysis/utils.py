@@ -17,7 +17,24 @@ def geTifFilesInFolder(folder):
     files.append(np.asarray(tiff.imread(fname)))
   return files
 
-def getNoiseParams(img,nBins=2**16-1,minVal=0,maxVal=2**16-1):
+def getNoiseParams(img, frac=0.55):
+  cutoff = np.percentile(img, 100*frac)
+  vals = img[img <= cutoff]
+
+  if len(vals) == 0:
+    return None
+
+  mean = np.mean(vals)
+  rms = np.std(vals)
+  mean_err = rms / np.sqrt(len(vals))
+
+  return {
+    "mean": mean,
+    "rms": rms,
+    "mean_err": mean_err
+  }
+
+def getNoiseParams_old(img,nBins=2**16-1,minVal=0,maxVal=2**16-1):
   hist,edges = np.histogram(img,bins=nBins,range=(minVal,maxVal))
   centers = 0.5 * (edges[:-1] + edges[1:])
   
