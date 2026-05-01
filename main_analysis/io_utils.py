@@ -12,6 +12,8 @@ def parseArgs():
   parser.add_argument("--startFrame", type=int, default=0, help="Frame to start on")
   parser.add_argument("--endFrame", type=int, default=-1, help="Frame to end on")
   parser.add_argument("--config", type=str, default="config/default.jsonc", help="Config file")
+  parser.add_argument("--enable_plotting", type=bool, default=False, help="Sequential processing with plots")
+  parser.add_argument("--metadata_only", type=bool, default=False, help="Only calculate metadata quantities")
   args = parser.parse_args()
 
   #Get light frames. Don't load into memory as the size can be large. Keep file handle
@@ -47,7 +49,9 @@ def parseArgs():
     text = "".join(lines)
     config = json.loads(text)
 
-  return nImages,args.input,args.output,args.darkFile,startFrame,endFrame,config
+  enable_plotting = args.enable_plotting
+  metadata_only = args.metadata_only
+  return nImages,args.input,args.output,args.darkFile,startFrame,endFrame,config,enable_plotting,metadata_only
 
 def WriteToFile(inp_filename,out_filename,results,startFrame,endFrame):
 

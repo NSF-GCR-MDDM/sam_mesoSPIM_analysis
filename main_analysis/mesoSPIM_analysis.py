@@ -17,14 +17,16 @@ CONFIG = None
 
 #FLAGS
 ENABLE_PLOTTING = False
-METADATA_ONLY = True
+METADATA_ONLY = False
 
 #Load globals when initializing a threaded worker
-def init_worker(inp_filename,dark_frame,config):
-  global INP_FILENAME,DARK_FRAME, CONFIG
+def init_worker(inp_filename,dark_frame,config,enable_plotting,metadata_only):
+  global INP_FILENAME,DARK_FRAME, CONFIG, ENABLE_PLOTTING, METADATA_ONLY
   DARK_FRAME = dark_frame
   INP_FILENAME = inp_filename
   CONFIG = config
+  ENABLE_PLOTTING = enable_plotting
+  METADATA_ONLY = metadata_only
 
 #Main analysis routine
 def processImage(frameNum):
@@ -59,8 +61,7 @@ def processImage(frameNum):
     baseline_estimate = np.nanmedian(bgnd)
     residual_stdev_estimate = mad_std(tmp_img, ignore_nan=True)
     
-    threshold = CONFIG["baseline_estimate_threshold"]
-    if baseline_estimate > threshold or METADATA_ONLY:
+    if METADATA_ONLY:
       return np.array([]), np.empty((0,2), dtype=int), np.array([]), hot_pixels, baseline_estimate, residual_stdev_estimate, frameNum
     
     #5. Find signal pixels - we're using hysteresis thresholding now, but aren't sure if this is optimal
@@ -119,7 +120,7 @@ def processImage(frameNum):
 
 if __name__=="__main__":
   #Parse arguments
-  nImages,inp_filename,out_filename,dark_filename,startFrame,endFrame,config = io_utils.parseArgs()
+  nImages,inp_filename,out_filename,dark_filename,startFrame,endFrame,config,enable_plotting,metadata_only = io_utils.parseArgs()
   
   #0. Generate dark
   if dark_filename is not None:
@@ -130,17 +131,19 @@ if __name__=="__main__":
   else:
     dark_frame = None
 
-  if ENABLE_PLOTTING: 
+  if enable_plotting: 
     #Sequential plotting for debugging
     results = []
     INP_FILENAME = inp_filename
     DARK_FRAME = dark_frame
     CONFIG = config
+    ENABLE_PLOTTING = enable_plotting
+    METADATA_ONLY = metadata_only
     for frameNum in tqdm.tqdm(range(startFrame, endFrame)):
       results.append(processImage(frameNum))
   else:
     #Multiprocessing loop
-    with mp.Pool(initializer=init_worker, initargs=(inp_filename,dark_frame,config)) as pool:
+    with mp.Pool(initializer=init_worker, initargs=(inp_filename,dark_frame,config,enable_plotting,metadata_only)) as pool:
       results = []
       for r in tqdm.tqdm(pool.imap(processImage, range(startFrame,endFrame)), total=(endFrame-startFrame)):
         results.append(r)

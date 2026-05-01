@@ -7,7 +7,6 @@
     "bgnd_estimate_downsample": 1,                  //Downsample image for median filter, can be used to speed things up but can miss structure
     "bgnd_estimate_median_kernel_size": 31,         //Must be odd! Slowest part of analysis
     "bgnd_estimate_gaussian_kernel_sigma": 30,      //For smoothing estimate after median filter
-    "baseline_dev_estimate_reject_threshold": 100,  //Don't try to process images with baselines devs (from estimate) > this value
 
     //Current approach is to use hysteresis thresholding for finding signal regions, although this is probably the place 
     //where most work is needed. Using baseline dev estimate, calculates a threshold for finding seed pixels. Requires

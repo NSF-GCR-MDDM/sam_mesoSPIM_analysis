@@ -73,10 +73,14 @@ def showPlots(frameNum,
   axs[0,0].set_title("Raw")
 
   if dark_sub is not None:
+    vmin = np.nanpercentile(dark_sub, 1)
+    vmax = np.nanpercentile(dark_sub, 99.9)
     axs[0,1].imshow(dark_sub, vmin=vmin, vmax=vmax, cmap="gray")
   axs[0,1].set_title("Dark-subtracted")
 
   if hot_pixel_corr is not None:
+    vmin = np.nanpercentile(hot_pixel_corr, 1)
+    vmax = np.nanpercentile(hot_pixel_corr, 99.9)
     axs[0,2].imshow(hot_pixel_corr, vmin=vmin, vmax=vmax, cmap="gray")
   axs[0,2].set_title("Hot pixel corrected")
 
