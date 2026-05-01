@@ -152,39 +152,26 @@ def dilateClusters(coords,labels,shape,dilate_size=1):
 
   return coords, labels
 
-def interpolateBgnds(img,bgnd_mask,sigma=40):
-  # Blur only valid pixels via normalized convolution
+def interpolateBgnds(img, bgnd_mask, sigma=40):
   smoothed_frame = img.copy()
   smoothed_frame[~bgnd_mask] = 0
+
   blurred_vals = ndimage.gaussian_filter(smoothed_frame, sigma=sigma)
   blurred_weights = ndimage.gaussian_filter(bgnd_mask.astype(np.float32), sigma=sigma)
-  interp_frame = np.divide(
+
+  interp_estimate = np.divide(
     blurred_vals,
     blurred_weights,
     out=np.zeros_like(blurred_vals),
     where=blurred_weights > 0
   )
-  '''
-  interp_frame_x = img.copy()
-  for i,row in enumerate(smoothed_frame):
-    xs = np.arange(0,len(row))
-    valid_xs = xs[bgnd_mask[i,:]]
-    valid_vals = row[bgnd_mask[i,:]]
-    missing_xs = xs[~bgnd_mask[i,:]]
-    missing_vals = np.interp(missing_xs,valid_xs,valid_vals)
-    interp_frame_x[i, ~bgnd_mask[i,:]] = missing_vals
 
-  interp_frame_y = img.copy()
-  for j, col in enumerate(smoothed_frame.T):
-    ys = np.arange(len(col))
-    valid_ys = ys[bgnd_mask[:, j]]
-    valid_vals = col[bgnd_mask[:, j]]
-    missing_ys = ys[~bgnd_mask[:, j]]
-    missing_vals = np.interp(missing_ys, valid_ys, valid_vals)
-    interp_frame_y[~bgnd_mask[:, j], j] = missing_vals
+  # start from original image (true background where valid)
+  interp_frame = img.copy()
 
-  interp_frame = (interp_frame_x + interp_frame_y)/2.
-  '''
+  # only replace masked (signal) regions
+  interp_frame[~bgnd_mask] = interp_estimate[~bgnd_mask]
+
   return interp_frame
 
 def filterClustersByThreshold(coords,labels,img,threshold=750):
