@@ -1,0 +1,28 @@
+{
+    //Remove hot pixel settings. Requires point to be nSigma*noise higher than surroundings and threshold greater than 8 nearest neighbors
+    "removeHotPixels_nSigma":5,       //Std. Devs. of background estimate
+    "removeHotPixels_threshold":100,  //ADC
+
+    //Baseline estimate, used for deciding whether image is worth processing and as an estimate for identifying signal regions
+    "bgnd_estimate_median_kernel_size": 31,         //Must be odd! Slowest part of analysis
+    "bgnd_estimate_gaussian_kernel_sigma": 15,      //For smoothing estimate after median filter
+    "baseline_dev_estimate_reject_threshold": 100,  //Don't try to process images with baselines devs (from estimate) > this value
+
+    //Current approach is to use hysteresis thresholding for finding signal regions, although this is probably the place 
+    //where most work is needed. Using baseline dev estimate, calculates a threshold for finding seed pixels. Requires
+    //a certain number of pixels to be above this threshold. Then includes connected pixels above lower threshold
+    "hysteresis_low_sigma": 0.2,
+    "hysteresis_high_sigma": 1.5,
+    "hysteresis_min_seed_size": 6,
+    
+    //DBSCAN clustering parameters. After clustering, we dilate the coords by N pixels to try to have smooth connected clusters
+    "DBSCAN_eps":7, 
+    "DBSCAN_min_samples":5,
+    "DBSCAN_dilate_size":1,
+
+    //We mask out signal regions and then interpolate backgrounds inside the masked regions with a gaussian filter
+    "bgnd_interpolation_sigma":40,
+
+    //We remove small integral (mostly noise) clusters
+    "cluster_integral_threshold":500
+}

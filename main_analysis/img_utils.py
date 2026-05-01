@@ -9,6 +9,16 @@ from scipy import ndimage
 from skimage import morphology
 from sklearn.cluster import DBSCAN
 
+def combineDarks(darks,sigma_thresh=5):
+    dark_ccds = [ccdp.CCDData(darks[i], unit=u.adu) for i in range(darks.shape[0])]
+    combined_dark_ccd = ccdp.combine(dark_ccds, method='average', sigma_clip=True, 
+                                     sigma_clip_low_thresh=sigma_thresh, sigma_clip_high_thresh=sigma_thresh, 
+                                     sigma_clip_func=np.ma.median, 
+                                     sigma_clip_dev_func=mad_std)
+    dark_frame = combined_dark_ccd.data.astype(np.float32)
+    del dark_ccds
+    return dark_frame
+
 #Applies a 3x3 median filter to find points more than 5 sigma (noise determined via mad_std)
 # and additionally requires these points to be more than 'threshold' above all surrounding neighbors.
 #
@@ -32,7 +42,7 @@ def removeHotPixels_medianSpike(img, nSigma=5, threshold=100):
   
   hot_inner = ( (residual[1:-1, 1:-1] > nSigma * noise) & spike_inner )
   #For debugging
-  #hot_inner = residual[1:-1,1:-1] > nSigma
+  #hot_inner = residual[1:-1,1:-1] > nSigma * noise
   #hot_inner = spike_inner
 
   hot_mask = np.zeros_like(img, dtype=bool)
@@ -45,16 +55,6 @@ def removeHotPixels_medianSpike(img, nSigma=5, threshold=100):
   cleaned[hot_mask] = local_med[hot_mask]
 
   return np.array(cleaned), hot_pixels
-
-def combineDarks(darks,sigma_thresh=5):
-    dark_ccds = [ccdp.CCDData(darks[i], unit=u.adu) for i in range(darks.shape[0])]
-    combined_dark_ccd = ccdp.combine(dark_ccds, method='average', sigma_clip=True, 
-                                     sigma_clip_low_thresh=sigma_thresh, sigma_clip_high_thresh=sigma_thresh, 
-                                     sigma_clip_func=np.ma.median, 
-                                     sigma_clip_dev_func=mad_std)
-    dark_frame = combined_dark_ccd.data.astype(np.float32)
-    del dark_ccds
-    return dark_frame
 
 def estimateBackground(frame,median_filter_kernel=31,gaussian_filter_sigma=30):
   #Stack, calculate bg, subtract
@@ -76,7 +76,7 @@ def computeThresholdMask(subtracted_frame,low,high,min_seed_size=1):
   #Add images to dict
   return threshold_mask.astype(np.bool_)
 
-def getClustersDBSCAN(threshold_mask,min_cluster_size = 5, eps=7, min_samples=5):
+def getClustersDBSCAN(threshold_mask,eps=7, min_samples=5):
   coords = np.column_stack(np.nonzero(threshold_mask))
   if len(coords) == 0:
     return np.empty((0, 2), dtype=int), np.empty((0,), dtype=int)
@@ -89,7 +89,7 @@ def getClustersDBSCAN(threshold_mask,min_cluster_size = 5, eps=7, min_samples=5)
   keep_mask = labels >= 0
   coords_kept = coords[keep_mask] #coordinates to integrate
   labels_kept = labels[keep_mask] #labels of those coordinates (which cluster they belong too)
-
+  '''
   #Get unique clusters
   unique_labels = np.unique(labels_kept)
   cluster_sizes = []
@@ -105,10 +105,12 @@ def getClustersDBSCAN(threshold_mask,min_cluster_size = 5, eps=7, min_samples=5)
   min_size_mask = np.isin(labels_kept, valid_cluster_labels)
   coords_kept = coords_kept[min_size_mask]
   labels_kept = labels_kept[min_size_mask]
-
+  '''
   return coords_kept,labels_kept
 
-def dilateClusters(coords,labels,h=4096,w=2304,dilate_size=2):
+def dilateClusters(coords,labels,shape,dilate_size=1):
+  h, w = shape
+
   unique_labels = np.unique(labels)
 
   #Extend coords by dilate_size pixels in all directions for each cluster separately
@@ -144,20 +146,19 @@ def dilateClusters(coords,labels,h=4096,w=2304,dilate_size=2):
 
   return coords, labels
 
-
-def interpolateBgnds(img,bgnd_mask,sigma=25):
+def interpolateBgnds(img,bgnd_mask,sigma=40):
   # Blur only valid pixels via normalized convolution
   smoothed_frame = img.copy()
   smoothed_frame[~bgnd_mask] = 0
   blurred_vals = ndimage.gaussian_filter(smoothed_frame, sigma=sigma)
   blurred_weights = ndimage.gaussian_filter(bgnd_mask.astype(np.float32), sigma=sigma)
-  smoothed_frame = np.divide(
+  interp_frame = np.divide(
     blurred_vals,
     blurred_weights,
     out=np.zeros_like(blurred_vals),
     where=blurred_weights > 0
   )
-
+  '''
   interp_frame_x = img.copy()
   for i,row in enumerate(smoothed_frame):
     xs = np.arange(0,len(row))
@@ -177,6 +178,7 @@ def interpolateBgnds(img,bgnd_mask,sigma=25):
     interp_frame_y[~bgnd_mask[:, j], j] = missing_vals
 
   interp_frame = (interp_frame_x + interp_frame_y)/2.
+  '''
   return interp_frame
 
 def filterClustersByThreshold(coords,labels,img,threshold=750):
