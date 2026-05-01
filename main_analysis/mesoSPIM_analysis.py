@@ -17,7 +17,7 @@ CONFIG = None
 
 #FLAGS
 ENABLE_PLOTTING = False
-METADATA_ONLY = True
+METADATA_ONLY = False
 
 #Load globals when initializing a threaded worker
 def init_worker(inp_filename,dark_frame,config):
@@ -52,16 +52,18 @@ def processImage(frameNum):
     #4. Estimate background using median + gaussian filter, subtract from img. Estimate background level
     median_kernel_size = CONFIG["bgnd_estimate_median_kernel_size"]
     gaussian_kernel_sigma = CONFIG["bgnd_estimate_gaussian_kernel_sigma"]
-    bgnd = img_utils.estimateBackground(img,median_filter_kernel=median_kernel_size,gaussian_filter_sigma=gaussian_kernel_sigma)
+    downsample = CONFIG["bgnd_estimate_downsample"]
+    bgnd = img_utils.estimateBackground(img,median_filter_kernel=median_kernel_size,gaussian_filter_sigma=gaussian_kernel_sigma,downsample=downsample)
     img -= bgnd
     if ENABLE_PLOTTING:
       bgnd_sub_image = img.copy()
 
     baseline_estimate = np.nanmedian(bgnd)
     baseline_std_estimate = mad_std(bgnd, ignore_nan=True)
+    
     baseline_dev_estimate_reject_threshold = CONFIG["baseline_dev_estimate_reject_threshold"]
     if baseline_std_estimate > baseline_dev_estimate_reject_threshold or METADATA_ONLY:
-      return np.empty((0,2), dtype=int), np.array([]), hot_pixels, baseline_estimate, baseline_std_estimate, frameNum
+      return np.array([]), np.empty((0,2), dtype=int), np.array([]), hot_pixels, baseline_estimate, baseline_std_estimate, frameNum
     
     #5. Find signal pixels - we're using hysteresis thresholding now, but aren't sure if this is optimal
     low_sigma = CONFIG["hysteresis_low_sigma"]
@@ -87,7 +89,7 @@ def processImage(frameNum):
 
     #8. Blur bgnd, interpolate bgnd under pixels
     if (np.any(np.sum(background_mask, axis=1) == 0) or np.any(np.sum(background_mask, axis=0) == 0)):
-      return np.empty((0,2), dtype=int), np.array([]), hot_pixels, baseline_estimate, baseline_std_estimate, frameNum
+      return np.array([]),np.empty((0,2), dtype=int), np.array([]), hot_pixels, baseline_estimate, baseline_std_estimate, frameNum
     
     sigma = CONFIG["bgnd_interpolation_sigma"]
     interp_bgnd_frame = img_utils.interpolateBgnds(img,background_mask,sigma=sigma)
@@ -96,21 +98,28 @@ def processImage(frameNum):
     #baseline = np.nanmedian(interp_bgnd_frame[background_mask])
     #baseline_std = mad_std(interp_bgnd_frame[background_mask], ignore_nan=True)
 
-    #10. subtract and integrate cluster pixels
+    #10. subtract bgnd
     img -= interp_bgnd_frame
-    pixel_brightnesses = img[coords[:,0], coords[:,1]]
 
     #12. Cut out signals based on intensity to avoid later clustering on noise
     #Set cluster integrated cluster requirement of 500 
     threshold = CONFIG["cluster_integral_threshold"]
     coords,labels = img_utils.filterClustersByThreshold(coords,labels,img,threshold=500)
+
+    #Cut out clusters by max size
+    max_size = CONFIG["cluster_max_size"]
+    if max_size>0:
+      coords,labels = img_utils.filterClustersByMaxSize(coords,labels,max_cluster_size=max_size)
+
+    #Integrate
     pixel_brightnesses = img[coords[:,0], coords[:,1]]
 
     if ENABLE_PLOTTING:
       print(baseline_estimate,baseline_std_estimate)
       #plotting_utils.plotClusterBrightnessHistogram(coords, labels, img, bins=100, log=False)
       plotting_utils.showPlots(frameNum,raw=raw_image,dark_sub=dark_sub_image,hot_pixel_corr=hot_pix_cor_image,bgnd=bgnd,bgnd_sub_image=bgnd_sub_image,
-                               threshold_mask=threshold_mask,coords=coords,labels=labels,background_mask=background_mask,interp_bgnd_frame=interp_bgnd_frame)
+                               threshold_mask=threshold_mask,coords=coords,labels=labels,background_mask=background_mask,interp_bgnd_frame=interp_bgnd_frame,kept_coords=coords,kept_labels=labels)
+
   
   #print(baseline_std_estimate/baseline_std)
   return labels, coords, pixel_brightnesses, hot_pixels, baseline_estimate, baseline_std_estimate, frameNum

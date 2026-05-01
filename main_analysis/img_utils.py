@@ -56,12 +56,18 @@ def removeHotPixels_medianSpike(img, nSigma=5, threshold=100):
 
   return np.array(cleaned), hot_pixels
 
-def estimateBackground(frame,median_filter_kernel=31,gaussian_filter_sigma=30):
+def estimateBackground(frame,median_filter_kernel=31,gaussian_filter_sigma=30,downsample=1):
   #Stack, calculate bg, subtract
   frame = frame.astype(np.float32, copy=False)
 
-  median = median_filter(frame, size=median_filter_kernel)
-  bg = gaussian_filter(median, sigma=gaussian_filter_sigma)
+  if downsample > 1:
+    small = frame[::downsample, ::downsample]
+    median = ndimage.median_filter(small, size=median_filter_kernel)
+    bg_small = ndimage.gaussian_filter(median, sigma=gaussian_filter_sigma)
+    bg = ndimage.zoom(bg_small, downsample, order=1)[:frame.shape[0], :frame.shape[1]]
+  else:
+    median = median_filter(frame, size=median_filter_kernel)
+    bg = gaussian_filter(median, sigma=gaussian_filter_sigma)
   return bg
 
 def computeThresholdMask(subtracted_frame,low,high,min_seed_size=1):
@@ -203,4 +209,21 @@ def filterClustersByThreshold(coords,labels,img,threshold=750):
 
   coords = coords[keep_mask]
   labels = labels[keep_mask]
+  return coords,labels
+
+def filterClustersByMaxSize(coords,labels,max_cluster_size=500):
+  #Max cluster size cut
+  if max_cluster_size > 0:
+    unique_labels = np.unique(labels)
+    cluster_sizes = []
+
+    for i,label in enumerate(unique_labels):
+      cluster_points = (labels == label)
+      cluster_sizes.append(cluster_points.sum())
+    cluster_sizes = np.array(cluster_sizes)
+    
+    valid_cluster_labels = unique_labels[(cluster_sizes<=max_cluster_size)] 
+    min_size_mask = np.isin(labels, valid_cluster_labels)
+    coords = coords[min_size_mask]
+    labels = labels[min_size_mask]
   return coords,labels
