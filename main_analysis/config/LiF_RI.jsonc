@@ -5,15 +5,15 @@
 
     //Baseline estimate, used for deciding whether image is worth processing and as an estimate for identifying signal regions
     "bgnd_estimate_median_kernel_size": 31,         //Must be odd! Slowest part of analysis
-    "bgnd_estimate_gaussian_kernel_sigma": 15,      //For smoothing estimate after median filter
+    "bgnd_estimate_gaussian_kernel_sigma": 30,      //For smoothing estimate after median filter
     "baseline_dev_estimate_reject_threshold": 100,  //Don't try to process images with baselines devs (from estimate) > this value
 
     //Current approach is to use hysteresis thresholding for finding signal regions, although this is probably the place 
     //where most work is needed. Using baseline dev estimate, calculates a threshold for finding seed pixels. Requires
     //a certain number of pixels to be above this threshold. Then includes connected pixels above lower threshold
-    "hysteresis_low_sigma": 0.2,
+    "hysteresis_low_sigma": 0.5,
     "hysteresis_high_sigma": 1.5,
-    "hysteresis_min_seed_size": 6,
+    "hysteresis_min_seed_size": 5,
     
     //DBSCAN clustering parameters. After clustering, we dilate the coords by N pixels to try to have smooth connected clusters
     "DBSCAN_eps":7, 

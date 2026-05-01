@@ -17,7 +17,7 @@ CONFIG = None
 
 #FLAGS
 ENABLE_PLOTTING = False
-METADATA_ONLY = False
+METADATA_ONLY = True
 
 #Load globals when initializing a threaded worker
 def init_worker(inp_filename,dark_frame,config):
@@ -68,8 +68,9 @@ def processImage(frameNum):
     high_sigma = CONFIG["hysteresis_high_sigma"]
     min_seed_size = CONFIG["hysteresis_min_seed_size"]
 
-    low = low_sigma * baseline_std_estimate
-    high = high_sigma * baseline_std_estimate
+    noise = mad_std(img, ignore_nan=True) #noise in bgnd subtracted image
+    low = low_sigma * noise
+    high = high_sigma * noise
     threshold_mask = img_utils.computeThresholdMask(img,low,high,min_seed_size)
 
     #6. DBSCAN clustering to bridge non-contiguous track pixels
@@ -130,14 +131,16 @@ if __name__=="__main__":
   if ENABLE_PLOTTING: 
     #Sequential plotting for debugging
     results = []
+    INP_FILENAME = inp_filename
+    DARK_FRAME = dark_frame
+    CONFIG = config
     for frameNum in tqdm.tqdm(range(startFrame, endFrame)):
       results.append(processImage(frameNum))
   else:
     #Multiprocessing loop
-    with mp.Pool(initializer=init_worker, initargs=(inp_filename, dark_frame,config)) as pool:
+    with mp.Pool(initializer=init_worker, initargs=(inp_filename,dark_frame,config)) as pool:
       results = []
       for r in tqdm.tqdm(pool.imap(processImage, range(startFrame,endFrame)), total=(endFrame-startFrame)):
         results.append(r)
 
     io_utils.WriteToFile(inp_filename,out_filename,results,startFrame,endFrame)
-

@@ -11,7 +11,7 @@ def parseArgs():
   parser.add_argument("--darkFile", type=str, default=None, help="Dark HDF5 filename")
   parser.add_argument("--startFrame", type=int, default=0, help="Frame to start on")
   parser.add_argument("--endFrame", type=int, default=-1, help="Frame to end on")
-  parser.add_argument("--config", type=str, default=None, help="Config file")
+  parser.add_argument("--config", type=str, default="config/default.jsonc", help="Config file")
   args = parser.parse_args()
 
   #Get light frames. Don't load into memory as the size can be large. Keep file handle
@@ -41,28 +41,11 @@ def parseArgs():
   if endFrame < startFrame:
     endFrame = startFrame
 
-  if args.config is None:
-    config = {
-      "removeHotPixels_nSigma":5,  
-      "removeHotPixels_threshold":100,
-      "bgnd_estimate_median_kernel_size": 31,
-      "bgnd_estimate_gaussian_kernel_sigma": 15,
-      "baseline_dev_estimate_reject_threshold": 100,
-      "hysteresis_low_sigma": 0.2,
-      "hysteresis_high_sigma": 1.5,
-      "hysteresis_min_seed_size": 6,
-      "DBSCAN_eps":7, 
-      "DBSCAN_min_samples":5,
-      "DBSCAN_dilate_size":1,
-      "bgnd_interpolation_sigma":40,
-      "cluster_integral_threshold":500
-    }
-  else:
-    with open(args.config, "r") as f:
-      lines = f.readlines()
-      lines = [line.split("//", 1)[0] for line in lines]  #drop comments
-      text = "".join(lines)
-      config = json.loads(text)
+  with open(args.config, "r") as f:
+    lines = f.readlines()
+    lines = [line.split("//", 1)[0] for line in lines]  #drop comments
+    text = "".join(lines)
+    config = json.loads(text)
 
   return nImages,args.input,args.output,args.darkFile,startFrame,endFrame,config
 
