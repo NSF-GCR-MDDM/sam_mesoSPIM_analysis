@@ -2,7 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import pyvista as pv
 from astropy.stats import mad_std
-
+from scipy import ndimage
 
 def plot_image(image):
     grid = pv.ImageData()
@@ -60,41 +60,42 @@ def showPlots(frameNum,
               labels=None,
               background_mask=None,
               interp_bgnd_frame=None,
+              final=None,
               kept_coords = None,
               kept_labels = None):
 
   fig, axs = plt.subplots(2, 5, figsize=(12,6))
 
   # ---------- Row 1 ----------
+  vmin = np.nanpercentile(raw, 1)
+  vmax = np.nanpercentile(raw, 99.5)
   if raw is not None:
-    vmin = np.nanpercentile(raw, 1)
-    vmax = np.nanpercentile(raw, 99.9)
     axs[0,0].imshow(raw, vmin=vmin, vmax=vmax, cmap="gray")
   axs[0,0].set_title("Raw")
 
+  vmax = np.nanpercentile(dark_sub, 99.9)
   if dark_sub is not None:
-    vmin = np.nanpercentile(dark_sub, 1)
-    vmax = np.nanpercentile(dark_sub, 99.9)
-    axs[0,1].imshow(dark_sub, vmin=vmin, vmax=vmax, cmap="gray")
+    axs[0,1].imshow(dark_sub, vmin=0, vmax=vmax, cmap="gray")
   axs[0,1].set_title("Dark-subtracted")
 
   if hot_pixel_corr is not None:
-    vmin = np.nanpercentile(hot_pixel_corr, 1)
-    vmax = np.nanpercentile(hot_pixel_corr, 99.9)
-    axs[0,2].imshow(hot_pixel_corr, vmin=vmin, vmax=vmax, cmap="gray")
+    axs[0,2].imshow(hot_pixel_corr, vmin=0, vmax=vmax, cmap="gray")
   axs[0,2].set_title("Hot pixel corrected")
 
   if bgnd is not None:
     axs[0,3].imshow(bgnd,
-                    vmin=np.nanpercentile(bgnd, 1),
-                    vmax=np.nanpercentile(bgnd, 99.9),
+                    vmin=0,
+                    vmax=vmax,
                     cmap="gray")
   axs[0,3].set_title("Bgnd")
 
+  bgnd_noise = mad_std(bgnd, ignore_nan=True)
+  vmin = 0
+  vmax = 5 * bgnd_noise
   if bgnd_sub_image is not None:
     axs[0,4].imshow(bgnd_sub_image,
-                    vmin=0,
-                    vmax=np.nanpercentile(bgnd_sub_image, 99.9),
+                    vmin=vmin,
+                    vmax=vmax,
                     cmap="gray")
   axs[0,4].set_title("Bgnd-subtracted")
 
@@ -132,12 +133,13 @@ def showPlots(frameNum,
                     cmap="gray")
   axs[1,3].set_title("Interpolated bgnd")
 
-  axs[1,4].imshow(bgnd_sub_image, cmap="gray") if threshold_mask is not None else None
-  if kept_coords is not None and len(kept_coords) > 0:
-    cluster_colors = colors[kept_labels % len(colors)]
-    axs[1,4].scatter(kept_coords[:,1], kept_coords[:,0], s=0.11,
-                     c=cluster_colors, alpha=0.4)
-  axs[1,4].set_title("Final")
+  if final is not None:
+    axs[1,4].imshow(final, cmap="gray")
+    if kept_coords is not None and len(kept_coords) > 0:
+      cluster_colors = colors[kept_labels % len(colors)]
+      axs[1,4].scatter(kept_coords[:,1], kept_coords[:,0], s=0.11,
+                      c=cluster_colors, alpha=0.4)
+    axs[1,4].set_title("Final")
 
   # ---------- formatting ----------
   for ax in axs.flat:

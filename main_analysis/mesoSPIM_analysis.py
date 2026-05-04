@@ -65,12 +65,17 @@ def processImage(frameNum):
       return np.array([]), np.empty((0,2), dtype=int), np.array([]), hot_pixels, baseline_estimate, residual_stdev_estimate, frameNum
     
     #5. Find signal pixels - we're using hysteresis thresholding now, but aren't sure if this is optimal
+    #Apply gaussian blur before thresholding to average out noise
+    sigma = CONFIG["hysteresis_pre_blur_sigma"]
+    tmp_img = ndimage.gaussian_filter(tmp_img, sigma=sigma)
+
+    blurred_noise = mad_std(tmp_img, ignore_nan=True)
     low_sigma = CONFIG["hysteresis_low_sigma"]
     high_sigma = CONFIG["hysteresis_high_sigma"]
     min_seed_size = CONFIG["hysteresis_min_seed_size"]
 
-    low = low_sigma * residual_stdev_estimate
-    high = high_sigma * residual_stdev_estimate
+    low = low_sigma * blurred_noise
+    high = high_sigma * blurred_noise
     threshold_mask = img_utils.computeThresholdMask(tmp_img,low,high,min_seed_size)
 
     #6. DBSCAN clustering to bridge non-contiguous track pixels
@@ -112,7 +117,7 @@ def processImage(frameNum):
       print(baseline_estimate,residual_stdev_estimate)
       #plotting_utils.plotClusterBrightnessHistogram(coords, labels, img, bins=100, log=False)
       plotting_utils.showPlots(frameNum,raw=raw_image,dark_sub=dark_sub_image,hot_pixel_corr=hot_pix_cor_image,bgnd=bgnd,bgnd_sub_image=tmp_img,
-                               threshold_mask=threshold_mask,coords=coords,labels=labels,background_mask=background_mask,interp_bgnd_frame=interp_bgnd_frame,kept_coords=coords,kept_labels=labels)
+                               threshold_mask=threshold_mask,coords=coords,labels=labels,background_mask=background_mask,interp_bgnd_frame=interp_bgnd_frame,final=img,kept_coords=coords,kept_labels=labels)
 
   
   #print(baseline_std_estimate/baseline_std)
