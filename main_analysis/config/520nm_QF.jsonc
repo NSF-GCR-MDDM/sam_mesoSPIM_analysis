@@ -13,18 +13,19 @@
     //a certain number of pixels to be above this threshold. Then includes connected pixels above lower threshold
     "hysteresis_pre_blur_sigma": 2,
     "hysteresis_low_sigma": 2.8,
-    "hysteresis_high_sigma": 5.5,
+    "hysteresis_high_sigma": 6,
     "hysteresis_min_seed_size": 5,
     
     //DBSCAN clustering parameters. After clustering, we dilate the coords by N pixels to try to have smooth connected clusters
-    "DBSCAN_eps": 7, 
-    "DBSCAN_min_samples": 5,
-    "DBSCAN_dilate_size": 2,
+    "DBSCAN_eps": 1, 
+    "DBSCAN_min_samples": 4,
+    "DBSCAN_dilate_size": 3,
 
-    //We mask out signal regions and then interpolate backgrounds inside the masked regions with a gaussian filter
-    "bgnd_interpolation_sigma": 80,
+    //We mask out signal regions (plus some additional dilation), and then gaussian blur the rest
+    "bgnd_mask_dilate_size": 15, //Must be odd
+    "bgnd_interpolation_sigma": 20,
 
     //We remove small integral (mostly noise) clusters
-    "cluster_integral_threshold": 500,
-    "cluster_max_size": 300
+    "cluster_integral_threshold": 250,
+    "cluster_max_size": 500
 }

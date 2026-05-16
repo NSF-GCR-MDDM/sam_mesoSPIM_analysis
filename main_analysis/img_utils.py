@@ -8,6 +8,7 @@ import ccdproc as ccdp
 from scipy import ndimage
 from skimage import morphology
 from sklearn.cluster import DBSCAN
+import h5py
 
 def combineDarks(darks,sigma_thresh=5):
     dark_ccds = [ccdp.CCDData(darks[i], unit=u.adu) for i in range(darks.shape[0])]
@@ -18,6 +19,24 @@ def combineDarks(darks,sigma_thresh=5):
     dark_frame = combined_dark_ccd.data.astype(np.float32)
     del dark_ccds
     return dark_frame
+
+def makeStackedImage(inp_filename, start_frame, end_frame):
+  with h5py.File(inp_filename, "r") as inpFile:
+    data = inpFile["data"]
+
+    framey = data.shape[1]
+    framex = data.shape[2]
+
+    stack_img = np.zeros((framey, framex), dtype=float)
+
+    nFrames = end_frame - start_frame
+
+    for frameNum in range(start_frame, end_frame):
+      img = data[frameNum, :, :].astype(float)
+      stack_img += img
+
+    stack_img /= float(nFrames)
+  return stack_img
 
 #Applies a 3x3 median filter to find points more than 5 sigma (noise determined via mad_std)
 # and additionally requires these points to be more than 'threshold' above all surrounding neighbors.
@@ -76,7 +95,7 @@ def computeThresholdMask(subtracted_frame,low,high,min_seed_size=1):
   high_mask = subtracted_frame > high
 
   if min_seed_size > 1:
-    high_mask = morphology.remove_small_objects(high_mask, min_size=min_seed_size)
+    high_mask = morphology.remove_small_objects(high_mask, max_size=min_seed_size - 1)
 
   threshold_mask = binary_propagation(high_mask, mask=low_mask)
   #Add images to dict

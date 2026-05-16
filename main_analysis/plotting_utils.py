@@ -3,6 +3,9 @@ import matplotlib.pyplot as plt
 import pyvista as pv
 from astropy.stats import mad_std
 from scipy import ndimage
+from skimage.segmentation import find_boundaries
+from scipy import ndimage
+
 
 def plot_image(image):
     grid = pv.ImageData()
@@ -49,107 +52,154 @@ def estimate_neighbor_variation(img):
     
     return variation
 
-def showPlots(frameNum,
-              raw=None,
-              dark_sub=None,
-              hot_pixel_corr=None,
-              bgnd=None,
-              bgnd_sub_image=None,
-              threshold_mask=None,
-              coords=None,
-              labels=None,
-              background_mask=None,
-              interp_bgnd_frame=None,
-              final=None,
-              kept_coords = None,
-              kept_labels = None):
+def showPlots(plot_images):
+  frameNum = plot_images.get("frameNum", None)
 
-  fig, axs = plt.subplots(2, 5, figsize=(12,6))
+  raw = plot_images.get("raw", None)
+  hot_pixel_corr = plot_images.get("hot_pix_corrected", None)
+  bgnd = plot_images.get("bgnd_estimate", None)
+  bgnd_sub_image = plot_images.get("bgnd_estimate_subtracted", None)
+  threshold_mask = plot_images.get("threshold_mask", None)
+  background_mask = plot_images.get("background_mask", None)
+  interp_bgnd_frame = plot_images.get("interp_bgnd_frame", None)
+  final = plot_images.get("final", None)
+  coords = plot_images.get("coords", None)
+  labels = plot_images.get("labels", None)
+
+  outline_mask = None
+  if raw is not None and coords is not None and labels is not None and len(coords) > 0:
+    outline_mask = np.zeros(raw.shape, dtype=bool)
+    outline_mask[coords[:,0], coords[:,1]] = True
+    outline_mask = ndimage.binary_dilation(
+      outline_mask,
+      structure=np.ones((9, 9), dtype=bool)
+    )
+
+  fig, axs = plt.subplots(2, 5, figsize=(12, 6))
 
   # ---------- Row 1 ----------
-  vmin = np.nanpercentile(raw, 1)
-  vmax = np.nanpercentile(raw, 99.5)
   if raw is not None:
+    vmin = np.nanpercentile(raw, 30)
+    vmax = np.nanpercentile(raw, 99)
     axs[0,0].imshow(raw, vmin=vmin, vmax=vmax, cmap="gray")
   axs[0,0].set_title("Raw")
 
-  vmax = np.nanpercentile(dark_sub, 99.9)
-  if dark_sub is not None:
-    axs[0,1].imshow(dark_sub, vmin=0, vmax=vmax, cmap="gray")
-  axs[0,1].set_title("Dark-subtracted")
-
   if hot_pixel_corr is not None:
-    axs[0,2].imshow(hot_pixel_corr, vmin=0, vmax=vmax, cmap="gray")
-  axs[0,2].set_title("Hot pixel corrected")
+    vmin = np.nanpercentile(hot_pixel_corr, 30)
+    vmax = np.nanpercentile(hot_pixel_corr, 99)
+    axs[0,1].imshow(hot_pixel_corr, vmin=vmin, vmax=vmax, cmap="gray")
+  axs[0,1].set_title("Dark/hot-pix corrected")
 
   if bgnd is not None:
-    axs[0,3].imshow(bgnd,
-                    vmin=0,
-                    vmax=vmax,
-                    cmap="gray")
-  axs[0,3].set_title("Bgnd")
+    axs[0,2].imshow(
+      bgnd,
+      vmin=np.nanpercentile(bgnd, 1),
+      vmax=np.nanpercentile(bgnd, 99.9),
+      cmap="gray"
+    )
+  axs[0,2].set_title("Bgnd")
 
-  bgnd_noise = mad_std(bgnd, ignore_nan=True)
-  vmin = 0
-  vmax = 5 * bgnd_noise
   if bgnd_sub_image is not None:
-    axs[0,4].imshow(bgnd_sub_image,
-                    vmin=vmin,
-                    vmax=vmax,
-                    cmap="gray")
-  axs[0,4].set_title("Bgnd-subtracted")
+    bgnd_noise = mad_std(bgnd_sub_image, ignore_nan=True)
+    vmin = 4 * bgnd_noise
+    vmax = 6 * bgnd_noise
+    axs[0,3].imshow(
+      bgnd_sub_image,
+      vmin=vmin,
+      vmax=vmax,
+      cmap="gray"
+    )
+  axs[0,3].set_title("Bgnd-subtracted")
+
+  if threshold_mask is not None:
+    axs[0,4].imshow(threshold_mask, cmap="gray")
+  axs[0,4].set_title("Thresholded")
 
   # ---------- Row 2 ----------
   if threshold_mask is not None:
     axs[1,0].imshow(threshold_mask, cmap="gray")
-  axs[1,0].set_title("Thresholded")
 
-  colors = np.array([
-    "tab:blue","tab:orange","tab:green","tab:red","tab:purple",
-    "tab:brown","tab:pink","tab:olive","tab:cyan","gold",
-    "lime","teal","navy"
-  ])
+    if outline_mask is not None:
+      axs[1,0].contour(
+        outline_mask.astype(float),
+        levels=[0.5],
+        colors="red",
+        linewidths=1.5
+      )
+  axs[1,0].set_title("Clustered on threshold")
 
-  axs[1,1].imshow(threshold_mask, cmap="gray") if threshold_mask is not None else None
-  if coords is not None and len(coords) > 0:
-    cluster_colors = colors[labels % len(colors)]
-    axs[1,1].scatter(coords[:,1], coords[:,0], s=0.11,
-                     c=cluster_colors, alpha=0.4)
-  axs[1,1].set_title("Clustered")
+  if raw is not None:
+    vmin = np.nanpercentile(raw, 30)
+    vmax = np.nanpercentile(raw, 99)
+    axs[1,1].imshow(raw, vmin=vmin, vmax=vmax, cmap="gray")
+
+    if outline_mask is not None:
+      axs[1,1].contour(
+        outline_mask.astype(float),
+        levels=[0.5],
+        colors="red",
+        linewidths=1.5
+      )
+  axs[1,1].set_title("Clustered on raw")
 
   if bgnd_sub_image is not None and background_mask is not None:
     display = bgnd_sub_image.copy()
-    display[~background_mask] = 0  # signal pixels → black
-    axs[1,2].imshow(display,
-                  vmin=0,
-                  vmax=np.nanpercentile(bgnd_sub_image, 99.9),
-                  cmap="gray")
-    axs[1,2].set_title("Bgnd mask (signal=black)")
+    display[~background_mask] = 0
+
+    axs[1,2].imshow(
+      display,
+      vmin=0,
+      vmax=np.nanpercentile(bgnd_sub_image, 99.9),
+      cmap="gray"
+    )
+  axs[1,2].set_title("Bgnd mask")
 
   if interp_bgnd_frame is not None:
-    axs[1,3].imshow(interp_bgnd_frame,
-                    vmin=np.nanpercentile(interp_bgnd_frame, 1),
-                    vmax=np.nanpercentile(interp_bgnd_frame, 99.9),
-                    cmap="gray")
+    axs[1,3].imshow(
+      interp_bgnd_frame,
+      vmin=np.nanpercentile(interp_bgnd_frame, 1),
+      vmax=np.nanpercentile(interp_bgnd_frame, 99.9),
+      cmap="gray"
+    )
   axs[1,3].set_title("Interpolated bgnd")
 
   if final is not None:
-    axs[1,4].imshow(final, cmap="gray")
-    if kept_coords is not None and len(kept_coords) > 0:
-      cluster_colors = colors[kept_labels % len(colors)]
-      axs[1,4].scatter(kept_coords[:,1], kept_coords[:,0], s=0.11,
-                      c=cluster_colors, alpha=0.4)
-    axs[1,4].set_title("Final")
+    positive = final[final > 0]
+
+    if len(positive) > 0:
+      vmin = 0
+      vmax = np.nanpercentile(positive, 99.5)
+    else:
+      vmin = 0
+      vmax = 1
+
+    axs[1,4].imshow(
+      final,
+      vmin=vmin,
+      vmax=vmax,
+      cmap="gray"
+    )
+
+    if outline_mask is not None:
+      axs[1,4].contour(
+        outline_mask.astype(float),
+        levels=[0.5],
+        colors="red",
+        linewidths=1.5
+      )
+
+  axs[1,4].set_title("Final")
 
   # ---------- formatting ----------
   for ax in axs.flat:
     ax.axis("off")
-    ax.set_xlim(500,2000)
-    ax.set_ylim(2000,500)
+    ax.set_xlim(500, 2000)
+    ax.set_ylim(2000, 500)
 
   fig.suptitle(f"Frame {frameNum}")
   plt.tight_layout()
   plt.show()
+
 
 
 def plotClusterBrightnessHistogram(coords, labels, img, bins=100, log=True):

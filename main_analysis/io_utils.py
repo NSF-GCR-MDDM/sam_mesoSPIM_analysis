@@ -14,6 +14,7 @@ def parseArgs():
   parser.add_argument("--config", type=str, default="config/default.jsonc", help="Config file")
   parser.add_argument('--ENABLE_PLOTTING', action='store_true')
   parser.add_argument('--METADATA_ONLY', action='store_true')
+  parser.add_argument("--STACK_FRAME_NUMBERS",type=int,nargs=2,metavar=("START", "END"),default=None,help="Frame range for stacked-frame analysis: START inclusive, END exclusive")
 
   args = parser.parse_args()
 
@@ -26,7 +27,7 @@ def parseArgs():
   nImages = images.shape[0]
   inpFile.close()
 
-  #Get dark frames, store in np array
+  #Get dark frame filename
   if args.darkFile is not None:
     darkFile = h5py.File(args.darkFile, "r")
     if "data" not in darkFile:
@@ -34,6 +35,7 @@ def parseArgs():
       sys.exit()
     darkFile.close()
 
+  #Handle user-supplied start and end frame numbers
   startFrame = args.startFrame
   if startFrame < 0:
     startFrame = 0
@@ -44,19 +46,49 @@ def parseArgs():
   if endFrame < startFrame:
     endFrame = startFrame
 
+  #Load config file
   with open(args.config, "r") as f:
     lines = f.readlines()
     lines = [line.split("//", 1)[0] for line in lines]  #drop comments
     text = "".join(lines)
     config = json.loads(text)
 
+  #Enable plotting flag
   enable_plotting=False
   if args.ENABLE_PLOTTING:
     enable_plotting = True
+  #Do metadata analysis only flag
   metadata_only = False
   if args.METADATA_ONLY:
     metadata_only = True
-  return nImages,args.input,args.output,args.darkFile,startFrame,endFrame,config,enable_plotting,metadata_only
+  
+  #User will supply start and end frames numbers, image will be stacked and analysis will be run, then
+  #all images will be processed using those coords
+  if args.STACK_FRAME_NUMBERS is not None:
+    stack_start_frame = args.STACK_FRAME_NUMBERS[0]
+    stack_end_frame = args.STACK_FRAME_NUMBERS[1]
+
+    if stack_start_frame < 0:
+      stack_start_frame = 0
+    if stack_end_frame==-1 or stack_end_frame>nImages:
+      stack_end_frame = nImages
+    if stack_end_frame <= stack_start_frame:
+      print(f"Error! Start frame is >= end frame")
+      sys.exit()
+  else:
+    stack_start_frame = None
+    stack_end_frame = None
+
+  return {"input_filename":args.input,
+          "output_filename":args.output,
+          "dark_filename":args.darkFile,
+          "start_frame_num":startFrame,
+          "end_frame_num":endFrame,
+          "config_args":config,
+          "enable_plotting_flag":enable_plotting,
+          "metadata_only_flag":metadata_only,
+          "stacked_frame_range":[stack_start_frame,stack_end_frame]
+          }
 
 def WriteToFile(inp_filename,out_filename,results,startFrame,endFrame):
 
