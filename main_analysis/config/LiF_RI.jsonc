@@ -22,6 +22,7 @@
     "DBSCAN_dilate_size":1,
 
     //We mask out signal regions and then interpolate backgrounds inside the masked regions with a gaussian filter
+    "bgnd_mask_dilate_size": 15,
     "bgnd_interpolation_sigma":40,
 
     //We remove small integral (mostly noise) clusters

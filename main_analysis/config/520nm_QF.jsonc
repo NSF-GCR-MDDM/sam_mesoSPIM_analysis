@@ -1,7 +1,7 @@
 {
     //Remove hot pixel settings. Requires point to be nSigma*noise higher than surroundings and threshold greater than 8 nearest neighbors
     "removeHotPixels_nSigma":5,       //Std. Devs. of background estimate
-    "removeHotPixels_threshold":100,  //ADC
+    "removeHotPixels_threshold":200,  //ADC
 
     //Baseline estimate, used for deciding whether image is worth processing and as an estimate for identifying signal regions
     "bgnd_estimate_downsample": 4,                  //Downsample image for median filter, can be used to speed things up but can miss structure

@@ -83,6 +83,11 @@ def processImage(frameNum):
     dilate_size = CONFIG["DBSCAN_dilate_size"]
     coords,labels = img_utils.getClustersDBSCAN(threshold_mask,eps=eps,min_samples=min_samples)
     coords,labels = img_utils.dilateClusters(coords,labels,tmp_img.shape,dilate_size=dilate_size)
+
+    #5d. Cut out clusters by max size
+    max_size = CONFIG["cluster_max_size"]
+    if max_size>0:
+      coords,labels = img_utils.filterClustersByMaxSize(coords,labels,max_cluster_size=max_size)
   else:
     #4a. load global cluster coords, labels
     coords = GLOBALS_DICT["CLUSTER_COORDS"]
@@ -92,10 +97,10 @@ def processImage(frameNum):
   background_mask = np.full(img.shape, True, dtype=bool)
   for row, col in coords:
     background_mask[row, col] = False
-  signal_mask = ~background_mask
-  bgnd_mask_dilate_size = CONFIG["bgnd_mask_dilate_size"]
-  signal_mask = ndimage.binary_dilation(signal_mask,structure=np.ones((bgnd_mask_dilate_size, bgnd_mask_dilate_size), dtype=bool))
-  background_mask = ~signal_mask
+  #signal_mask = ~background_mask
+  #bgnd_mask_dilate_size = CONFIG["bgnd_mask_dilate_size"]
+  #signal_mask = ndimage.binary_dilation(signal_mask,structure=np.ones((bgnd_mask_dilate_size, bgnd_mask_dilate_size), dtype=bool))
+  #background_mask = ~signal_mask
   plot_images["background_mask"] = background_mask
 
   #We need to calculate a bgnd if we have fixed cluster coords
@@ -120,12 +125,7 @@ def processImage(frameNum):
     threshold = CONFIG["cluster_integral_threshold"]
     coords,labels = img_utils.filterClustersByThreshold(coords,labels,img,threshold=500)
 
-    #9. Cut out clusters by max size
-    max_size = CONFIG["cluster_max_size"]
-    if max_size>0:
-      coords,labels = img_utils.filterClustersByMaxSize(coords,labels,max_cluster_size=max_size)
-
-  #10.Integrate
+  #.Integrate
   pixel_brightnesses = img[coords[:,0], coords[:,1]]
 
   if GLOBALS_DICT["ENABLE_PLOTTING"]:
@@ -189,7 +189,7 @@ if __name__=="__main__":
     GLOBALS_DICT["CLUSTER_LABELS"] = results[0]
     GLOBALS_DICT["CLUSTER_COORDS"] = results[1]
     GLOBALS_DICT["STACKED_IMG"] = None
-    
+
   if GLOBALS_DICT["ENABLE_PLOTTING"]: 
     #Sequential plotting for debugging
     results = []

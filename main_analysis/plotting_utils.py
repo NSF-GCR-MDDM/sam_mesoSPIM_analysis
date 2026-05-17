@@ -6,7 +6,6 @@ from scipy import ndimage
 from skimage.segmentation import find_boundaries
 from scipy import ndimage
 
-
 def plot_image(image):
     grid = pv.ImageData()
     grid.dimensions = (image.shape[1], image.shape[0], 1)
@@ -56,6 +55,7 @@ def showPlots(plot_images):
   frameNum = plot_images.get("frameNum", None)
 
   raw = plot_images.get("raw", None)
+  dark_sub = plot_images.get("dark_subtracted", None)
   hot_pixel_corr = plot_images.get("hot_pix_corrected", None)
   bgnd = plot_images.get("bgnd_estimate", None)
   bgnd_sub_image = plot_images.get("bgnd_estimate_subtracted", None)
@@ -79,60 +79,51 @@ def showPlots(plot_images):
 
   # ---------- Row 1 ----------
   if raw is not None:
-    vmin = np.nanpercentile(raw, 30)
+    #vmin = np.nanpercentile(raw, 30)
+    vmin=0
     vmax = np.nanpercentile(raw, 99)
     axs[0,0].imshow(raw, vmin=vmin, vmax=vmax, cmap="gray")
   axs[0,0].set_title("Raw")
 
+  if dark_sub is not None:
+    vmin = np.nanpercentile(raw, 0)
+    vmin=0
+    vmax = np.nanpercentile(raw, 99)
+    axs[0,1].imshow(dark_sub, vmin=vmin, vmax=vmax, cmap="gray")
+  axs[0,1].set_title("Dark-subtracted")
+
   if hot_pixel_corr is not None:
-    vmin = np.nanpercentile(hot_pixel_corr, 30)
+    vmin = np.nanpercentile(hot_pixel_corr, 0)
     vmax = np.nanpercentile(hot_pixel_corr, 99)
-    axs[0,1].imshow(hot_pixel_corr, vmin=vmin, vmax=vmax, cmap="gray")
-  axs[0,1].set_title("Dark/hot-pix corrected")
+    axs[0,2].imshow(hot_pixel_corr, vmin=vmin, vmax=vmax, cmap="gray")
+  axs[0,2].set_title("Hot-pix corrected")
 
   if bgnd is not None:
-    axs[0,2].imshow(
+    axs[0,3].imshow(
       bgnd,
       vmin=np.nanpercentile(bgnd, 1),
       vmax=np.nanpercentile(bgnd, 99.9),
       cmap="gray"
     )
-  axs[0,2].set_title("Bgnd")
+  axs[0,3].set_title("Bgnd")
 
   if bgnd_sub_image is not None:
     bgnd_noise = mad_std(bgnd_sub_image, ignore_nan=True)
-    vmin = 4 * bgnd_noise
-    vmax = 6 * bgnd_noise
-    axs[0,3].imshow(
+    axs[0,4].imshow(
       bgnd_sub_image,
-      vmin=vmin,
-      vmax=vmax,
+      vmin=4 * bgnd_noise,
+      vmax=6 * bgnd_noise,
       cmap="gray"
     )
-  axs[0,3].set_title("Bgnd-subtracted")
-
-  if threshold_mask is not None:
-    axs[0,4].imshow(threshold_mask, cmap="gray")
-  axs[0,4].set_title("Thresholded")
+  axs[0,4].set_title("Bgnd-subtracted")
 
   # ---------- Row 2 ----------
   if threshold_mask is not None:
     axs[1,0].imshow(threshold_mask, cmap="gray")
+  axs[1,0].set_title("Threshold Mask")
 
-    if outline_mask is not None:
-      axs[1,0].contour(
-        outline_mask.astype(float),
-        levels=[0.5],
-        colors="red",
-        linewidths=1.5
-      )
-  axs[1,0].set_title("Clustered on threshold")
-
-  if raw is not None:
-    vmin = np.nanpercentile(raw, 30)
-    vmax = np.nanpercentile(raw, 99)
-    axs[1,1].imshow(raw, vmin=vmin, vmax=vmax, cmap="gray")
-
+  if threshold_mask is not None:
+    axs[1,1].imshow(threshold_mask, cmap="gray")
     if outline_mask is not None:
       axs[1,1].contour(
         outline_mask.astype(float),
@@ -140,25 +131,25 @@ def showPlots(plot_images):
         colors="red",
         linewidths=1.5
       )
-  axs[1,1].set_title("Clustered on raw")
+  axs[1,1].set_title("Clustered on threshold")
 
-  if bgnd_sub_image is not None and background_mask is not None:
-    display = bgnd_sub_image.copy()
+  if hot_pixel_corr is not None and background_mask is not None:
+    display = hot_pixel_corr.copy()
     display[~background_mask] = 0
 
     axs[1,2].imshow(
       display,
-      vmin=0,
-      vmax=np.nanpercentile(bgnd_sub_image, 99.9),
+      vmin=np.nanpercentile(hot_pixel_corr, 0),
+      vmax=np.nanpercentile(hot_pixel_corr, 99),
       cmap="gray"
     )
-  axs[1,2].set_title("Bgnd mask")
+  axs[1,2].set_title("Signal masked")
 
-  if interp_bgnd_frame is not None:
+  if hot_pixel_corr is not None and interp_bgnd_frame is not None:
     axs[1,3].imshow(
       interp_bgnd_frame,
-      vmin=np.nanpercentile(interp_bgnd_frame, 1),
-      vmax=np.nanpercentile(interp_bgnd_frame, 99.9),
+      vmin=np.nanpercentile(hot_pixel_corr, 0),
+      vmax=np.nanpercentile(hot_pixel_corr, 99),
       cmap="gray"
     )
   axs[1,3].set_title("Interpolated bgnd")
@@ -173,12 +164,7 @@ def showPlots(plot_images):
       vmin = 0
       vmax = 1
 
-    axs[1,4].imshow(
-      final,
-      vmin=vmin,
-      vmax=vmax,
-      cmap="gray"
-    )
+    axs[1,4].imshow(final, vmin=vmin, vmax=vmax, cmap="gray")
 
     if outline_mask is not None:
       axs[1,4].contour(
@@ -187,10 +173,8 @@ def showPlots(plot_images):
         colors="red",
         linewidths=1.5
       )
-
   axs[1,4].set_title("Final")
 
-  # ---------- formatting ----------
   for ax in axs.flat:
     ax.axis("off")
     ax.set_xlim(500, 2000)
@@ -198,8 +182,32 @@ def showPlots(plot_images):
 
   fig.suptitle(f"Frame {frameNum}")
   plt.tight_layout()
+  plt.savefig("all.png",dpi=300,bbox_inches="tight")
   plt.show()
 
+  # ---------- Separate raw clustered view ----------
+  if raw is not None and outline_mask is not None:
+    fig, ax = plt.subplots(figsize=(6, 6))
+
+    vmin = np.nanpercentile(raw, 30)
+    vmax = np.nanpercentile(raw, 99)
+
+    ax.imshow(raw, vmin=vmin, vmax=vmax, cmap="gray")
+    ax.contour(
+      outline_mask.astype(float),
+      levels=[0.5],
+      colors="red",
+      linewidths=1.5
+    )
+
+    ax.set_title(f"Clustered on raw: Frame {frameNum}")
+    ax.axis("off")
+    ax.set_xlim(500, 2000)
+    ax.set_ylim(2000, 500)
+
+    plt.tight_layout()
+    plt.savefig("breakout.png",dpi=300,bbox_inches="tight")
+    plt.show()
 
 
 def plotClusterBrightnessHistogram(coords, labels, img, bins=100, log=True):
