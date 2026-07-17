@@ -1,5 +1,3 @@
-
-
 from scipy.ndimage import median_filter,gaussian_filter, binary_propagation
 from astropy.stats import sigma_clip, mad_std
 import numpy as np
@@ -8,7 +6,9 @@ import ccdproc as ccdp
 from scipy import ndimage
 from skimage import morphology
 from sklearn.cluster import DBSCAN
+from photutils.background import Background2D
 import h5py
+from numba import njit
 
 def combineDarks(darks,sigma_thresh=5):
     dark_ccds = [ccdp.CCDData(darks[i], unit=u.adu) for i in range(darks.shape[0])]
@@ -20,7 +20,7 @@ def combineDarks(darks,sigma_thresh=5):
     del dark_ccds
     return dark_frame
 
-def makeStackedImage(inp_filename, start_frame, end_frame):
+def makeStackedImages(inp_filename, frameNumbers):
   with h5py.File(inp_filename, "r") as inpFile:
     data = inpFile["data"]
 
@@ -28,26 +28,25 @@ def makeStackedImage(inp_filename, start_frame, end_frame):
     framex = data.shape[2]
 
     stack_img = np.zeros((framey, framex), dtype=float)
-
-    nFrames = end_frame - start_frame
-
-    for frameNum in range(start_frame, end_frame):
+    nFrames = len(frameNumbers)
+    for frameNum in frameNumbers:
       img = data[frameNum, :, :].astype(float)
       stack_img += img
 
     stack_img /= float(nFrames)
   return stack_img
 
-#Applies a 3x3 median filter to find points more than 5 sigma (noise determined via mad_std)
+# Applies a 3x3 median filter to find points more than 5 sigma (noise determined via mad_std)
 # and additionally requires these points to be more than 'threshold' above all surrounding neighbors.
 #
-# Returns a cleaned copy of the img plus the number of tagged hot pixels
-def removeHotPixels_medianSpike(img, nSigma=5, threshold=100):
+# Returns a cleaned copy of the img plus tagged hot pixels
+def cleanHotPixels_medianSpike(img, nSigma=5, threshold=100):
+  img = img.astype(np.float32,copy=False)
   local_med = median_filter(img,size=3)
   residual = img - local_med
   noise = mad_std(residual, ignore_nan=True)
 
-  center = img[1:-1, 1:-1].astype(np.float32)
+  center = img[1:-1, 1:-1]
   spike_inner = (
       (center - img[:-2, 1:-1].astype(np.float32) > threshold) &
       (center - img[2:, 1:-1].astype(np.float32) > threshold) &
@@ -60,20 +59,20 @@ def removeHotPixels_medianSpike(img, nSigma=5, threshold=100):
   )
   
   hot_inner = ( (residual[1:-1, 1:-1] > nSigma * noise) & spike_inner )
-  #For debugging
-  #hot_inner = residual[1:-1,1:-1] > nSigma * noise
-  #hot_inner = spike_inner
 
   hot_mask = np.zeros_like(img, dtype=bool)
   hot_mask[1:-1, 1:-1] = hot_inner
+  n_hot_pixels = np.count_nonzero(hot_mask)
 
-  hot_ys, hot_xs = np.where(hot_mask)
-  hot_pixels = list(zip(hot_xs, hot_ys))
+  #Replace hot pixels with mean of valid surrounding pixels
+  for y,x in np.argwhere(hot_mask):
+    neighborhood = img[y-1:y+2,x-1:x+2]
+    valid_neighbors = ~hot_mask[y-1:y+2,x-1:x+2]
+    img[y,x] = np.mean(neighborhood[valid_neighbors])
 
-  cleaned = img.copy()
-  cleaned[hot_mask] = local_med[hot_mask]
+  n_hot_pixels = np.count_nonzero(hot_mask)
 
-  return np.array(cleaned), hot_pixels
+  return img,n_hot_pixels 
 
 def estimateBackground(frame,median_filter_kernel=31,gaussian_filter_sigma=30,downsample=1):
   #Stack, calculate bg, subtract
@@ -89,6 +88,73 @@ def estimateBackground(frame,median_filter_kernel=31,gaussian_filter_sigma=30,do
     bg = gaussian_filter(median, sigma=gaussian_filter_sigma)
   return bg
 
+#Start on left lowest row. Calculate the median of the first 2*haldwidth pixels. Put this value halfwidth times into a list
+#Step through the first 20 pixels. Calculate the mean and sigma in our list. If the pixel value is < reject threshold sigma
+#from the mean, add to the list. Put the moving average into an list to replace this line of pixels. If its more, put the mean
+#in. Continue, but since we have more than 2x halfwidth, begin dropping earlier values as we add new ones.
+@njit(cache=True)
+def estimateBgndCMA(frame,halfwidth=30,reject_threshold=4):
+  #calculate number rows, number of columns
+  nRows,nCols = frame.shape
+
+  row_bgnd = np.zeros(frame.shape,dtype=np.float64)
+  #Step over rows
+  for row in range(nRows):
+    #Preload
+    median = np.median(frame[row,0:2*halfwidth])
+    samples = np.full(2*halfwidth,median,dtype=np.float64)
+    samples[halfwidth:] = frame[row,0:halfwidth]
+
+    mean = np.mean(samples)
+    median = np.median(samples)
+    sigma = np.std(samples)
+
+    for col in range(nCols):
+      if abs(frame[row][col] - median) < reject_threshold*sigma:
+        samples[:-1] = samples[1:]
+        samples[-1] = frame[row][col]
+      else:
+        samples[:-1] = samples[1:]
+        samples[-1] = median
+
+      #Update mean,sigma
+      median = np.median(samples)
+      sigma = np.std(samples)
+      mean = np.mean(samples)
+
+      row_bgnd[row][col] = mean
+    
+  col_bgnd = np.zeros(frame.shape,dtype=np.float64)
+  #Step over columns
+  for col in range(nCols):
+    #Preload
+    median = np.median(frame[0:2*halfwidth,col])
+    samples = np.full(2*halfwidth,median,dtype=np.float64)
+    samples[halfwidth:] = frame[0:halfwidth,col]
+
+    mean = np.mean(samples)
+    median = np.median(samples)
+    sigma = np.std(samples)
+
+    for row in range(nRows):
+      if abs(frame[row][col] - median) < reject_threshold*sigma:
+        samples[:-1] = samples[1:]
+        samples[-1] = frame[row][col]
+      else:
+        samples[:-1] = samples[1:]
+        samples[-1] = median
+
+      #Update mean,sigma
+      median = np.median(samples)
+      sigma = np.std(samples)
+      mean = np.mean(samples)
+
+      col_bgnd[row][col] = mean
+  
+  bgnd = 0.5*(col_bgnd+row_bgnd)
+  return bgnd
+
+#Computes threshold mask
 def computeThresholdMask(subtracted_frame,low,high,min_seed_size=1):
   #Equivalent to a hysteresis threshold but with additional requirements on seed size
   low_mask = subtracted_frame > low
@@ -101,6 +167,7 @@ def computeThresholdMask(subtracted_frame,low,high,min_seed_size=1):
   #Add images to dict
   return threshold_mask.astype(np.bool_)
 
+#Clusters
 def getClustersDBSCAN(threshold_mask,eps=7, min_samples=5):
   coords = np.column_stack(np.nonzero(threshold_mask))
   if len(coords) == 0:
@@ -114,25 +181,10 @@ def getClustersDBSCAN(threshold_mask,eps=7, min_samples=5):
   keep_mask = labels >= 0
   coords_kept = coords[keep_mask] #coordinates to integrate
   labels_kept = labels[keep_mask] #labels of those coordinates (which cluster they belong too)
-  '''
-  #Get unique clusters
-  unique_labels = np.unique(labels_kept)
-  cluster_sizes = []
 
-  #Count # of points in each cluster
-  for i,label in enumerate(unique_labels):
-    cluster_points = (labels_kept == label)
-    cluster_sizes.append(cluster_points.sum())
-  cluster_sizes = np.array(cluster_sizes)
-
-  #Filter clusters by size
-  valid_cluster_labels = unique_labels[(cluster_sizes>=min_cluster_size)] 
-  min_size_mask = np.isin(labels_kept, valid_cluster_labels)
-  coords_kept = coords_kept[min_size_mask]
-  labels_kept = labels_kept[min_size_mask]
-  '''
   return coords_kept,labels_kept
 
+'''
 def dilateClusters(coords,labels,shape,dilate_size=1):
   h, w = shape
 
@@ -233,3 +285,9 @@ def filterClustersByMaxSize(coords,labels,max_cluster_size=500):
     coords = coords[min_size_mask]
     labels = labels[min_size_mask]
   return coords,labels
+'''
+
+def filterSingleFrameClusters(frameNums,cluster_info):
+  return
+  #Make a dict of unique img_x, img_y and tuple
+  #Step through 

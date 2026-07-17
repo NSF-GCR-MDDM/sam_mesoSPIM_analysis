@@ -12,10 +12,9 @@ def parseArgs():
   parser.add_argument("--startFrame", type=int, default=0, help="Frame to start on")
   parser.add_argument("--endFrame", type=int, default=-1, help="Frame to end on")
   parser.add_argument("--config", type=str, default="config/default.jsonc", help="Config file")
-  parser.add_argument('--ENABLE_PLOTTING', action='store_true')
-  parser.add_argument('--METADATA_ONLY', action='store_true')
-  parser.add_argument("--STACK_FRAME_NUMBERS",type=int,nargs=2,metavar=("START", "END"),default=None,help="Frame range for stacked-frame analysis: START inclusive, END exclusive")
-
+  parser.add_argument('--ENABLE_PLOTTING', action='store_true', help="Runs processing in single-threaded mode, displaying output of various processing steps each slice")
+  parser.add_argument('--METADATA_ONLY', action='store_true', help="Only does crude approximation of image parameters, helpful for selecting fiducial cuts")
+  parser.add_argument('--STACK_FRAMES', action='store_true', help="Stack all frames per (x,y) pair to a single image, find coords from stacked img") 
   args = parser.parse_args()
 
   #Get light frames. Don't load into memory as the size can be large. Keep file handle
@@ -53,6 +52,15 @@ def parseArgs():
     text = "".join(lines)
     config = json.loads(text)
 
+  #Check if background estimate type is valid
+  if "bgnd_estimate_type" in config:
+    if not config["bgnd_estimate_type"] in ["median","cma"]:
+      print(f"Invalid background_estimate_type in config! Choices are 'median' or 'cma'. You put {config['bgnd_estimate_type']}")
+      sys.exit()
+  else:
+    print(f"No background_estimate_type provided in config! Choices are 'median' or 'cma'")
+    sys.exit()
+
   #Enable plotting flag
   enable_plotting=False
   if args.ENABLE_PLOTTING:
@@ -61,24 +69,12 @@ def parseArgs():
   metadata_only = False
   if args.METADATA_ONLY:
     metadata_only = True
+  #Decide whether we are stacking all frames together for cluster finding
+  stack_frames = False
+  xy_pairs = {}
+  if args.STACK_FRAMES:
+    stack_frames = True
   
-  #User will supply start and end frames numbers, image will be stacked and analysis will be run, then
-  #all images will be processed using those coords
-  if args.STACK_FRAME_NUMBERS is not None:
-    stack_start_frame = args.STACK_FRAME_NUMBERS[0]
-    stack_end_frame = args.STACK_FRAME_NUMBERS[1]
-
-    if stack_start_frame < 0:
-      stack_start_frame = 0
-    if stack_end_frame==-1 or stack_end_frame>nImages:
-      stack_end_frame = nImages
-    if stack_end_frame <= stack_start_frame:
-      print(f"Error! Start frame is >= end frame")
-      sys.exit()
-  else:
-    stack_start_frame = None
-    stack_end_frame = None
-
   return {"input_filename":args.input,
           "output_filename":args.output,
           "dark_filename":args.darkFile,
@@ -87,21 +83,41 @@ def parseArgs():
           "config_args":config,
           "enable_plotting_flag":enable_plotting,
           "metadata_only_flag":metadata_only,
-          "stacked_frame_range":[stack_start_frame,stack_end_frame]
+          "stack_frames_flag":stack_frames
           }
+
+def GetUniqueStacks(cluster_info):
+  stacked_frame_dict = {}
+  for frameNum,values in cluster_info.items():
+    xy_tuple = (values["img_x"],values["img_y"])
+    if not xy_tuple in stacked_frame_dict:
+      stacked_frame_dict[xy_tuple] = [frameNum]
+    else:
+      stacked_frame_dict[xy_tuple].append(frameNum)
+      
+  print(f"Found {len(stacked_frame_dict)} unique (x,y) pairs to make into stacks. Unique stack coords are:")  
+  for xy_tuple in stacked_frame_dict.keys():
+    print(xy_tuple)
+
+  frame_inputs = list(stacked_frame_dict.values())  #Each element is a list of frames
+  return frame_inputs
+
 
 def WriteToFile(inp_filename,out_filename,results,startFrame,endFrame):
 
-  #Load meta data - x,y,z coords of images
+  #Load meta data - x,y,z coordinates of images from image_metadata in input file
   with h5py.File(inp_filename, "r") as inp_file:
     meta_x = inp_file["image_metadata"]["x"][startFrame:endFrame]
     meta_y = inp_file["image_metadata"]["y"][startFrame:endFrame]
     meta_z = inp_file["image_metadata"]["z"][startFrame:endFrame]
 
-  #Write output pixels in flat tree of label,x,y,z,intensity,frameNum
+  #Write output pixels to a flat tree
   all_labels = []
-  all_x = []
-  all_y = []
+  all_x = [] #Pixel coordinates
+  all_y = [] #Pixel coordinates
+  all_img_x = [] #Image coordinatees
+  all_img_y = [] #Image coordinates
+  all_img_z = [] #Image_coordinates
   all_intensities = []
   all_frameNums = []
 
@@ -115,8 +131,14 @@ def WriteToFile(inp_filename,out_filename,results,startFrame,endFrame):
   img_baseline_devs = []
 
   with h5py.File(out_filename, "w") as out_file:
-    for i, _ in enumerate(range(startFrame, endFrame)):
-      labels, coords, pix_intensities, hot_pixels, baseline, baseline_std, frameNum = results[i]
+    for i,result in enumerate(results):
+      labels = result["labels"]
+      coords = result["coords"]
+      pix_intensities = result["pix_intensities"]
+      hot_pixels = result["hot_pixels"]
+      baseline = result["baseline"]
+      baseline_std = result["baseline_std"]
+      frameNum = result["frameNum"]
 
       rows = coords[:,0]
       cols = coords[:,1]
@@ -124,6 +146,9 @@ def WriteToFile(inp_filename,out_filename,results,startFrame,endFrame):
       all_labels.append(labels)
       all_x.append(cols)
       all_y.append(rows)
+      all_img_x.append(np.full(len(coords), meta_x[i]))
+      all_img_y.append(np.full(len(coords), meta_y[i]))
+      all_img_z.append(np.full(len(coords), meta_z[i]))
       all_intensities.append(pix_intensities)
       all_frameNums.append(np.full(len(coords), frameNum))
 
@@ -138,17 +163,26 @@ def WriteToFile(inp_filename,out_filename,results,startFrame,endFrame):
     if len(all_x) > 0:
       all_x = np.concatenate(all_x)
       all_y = np.concatenate(all_y)
+      all_img_x = np.concatenate(all_img_x)
+      all_img_y = np.concatenate(all_img_y)
+      all_img_z = np.concatenate(all_img_z)
       all_labels = np.concatenate(all_labels)
       all_intensities = np.concatenate(all_intensities)
       all_frameNums = np.concatenate(all_frameNums)
     else:
       all_x = np.array([])
       all_y = np.array([])
+      all_img_x = np.array([])
+      all_img_y = np.array([])
+      all_img_z = np.array([])
       all_intensities = np.array([])
       all_labels = np.array([])
       all_frameNums = np.array([])
 
     out_file.create_dataset("pix_frameNum", data=np.array(all_frameNums))
+    out_file.create_dataset("pix_img_x", data=all_img_x)
+    out_file.create_dataset("pix_img_y", data=all_img_y)
+    out_file.create_dataset("pix_img_z", data=all_img_z)
     out_file.create_dataset("pix_labels", data=all_labels)
     out_file.create_dataset("pix_x", data=all_x)
     out_file.create_dataset("pix_y", data=all_y)
@@ -160,4 +194,4 @@ def WriteToFile(inp_filename,out_filename,results,startFrame,endFrame):
     out_file.create_dataset("img_baseline_devs", data=np.array(img_baseline_devs))
     out_file.create_dataset("img_z", data=np.array(img_zs))
     out_file.create_dataset("img_y", data=np.array(img_ys))
-    out_file.create_dataset("img_x", data=np.array(img_xs))
+    out_file.create_dataset("img_x", data=np.array(img_xs)) 

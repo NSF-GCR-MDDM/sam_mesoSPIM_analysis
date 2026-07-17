@@ -1,0 +1,34 @@
+{
+    //Remove hot pixel settings. Requires point to be nSigma*noise higher than surroundings and threshold greater than 8 nearest neighbors
+    "hotPixels_nSigma":5,       //Std. Devs. of background estimate
+    "hotPixels_threshold":100,  //ADC
+
+    //Baseline estimate, used for deciding whether image is worth processing and as an estimate for identifying signal regions
+    //Two types of estimation implemented: Median filter or CMA
+    "bgnd_estimate_type": "cma",    //"median" or "cma"
+    //Median bgnd estimate parameters
+    "median_downsample": 1,         //Downsample image for median filter, can be used to speed things up but can miss structure
+    "median_kernel_size": 31,       //Must be odd! Slowest part of analysis
+    "median_blur_sigma": 10,        //For smoothing estimate after median filter
+    //CMA bgnd estimate parameters
+    "cma_halfwidth": 30,            //Calculates a running moving average over rows or columns using 2x this many values
+    "cma_reject_thresh": 4,         //If a point is more than this many sigma above the current moving average, do not include it
+    "cma_blur_sigma": 20,           //Large scale gaussian filter following CMA to smooth out artifacts
+
+    //Current approach is to use hysteresis thresholding for finding signal regions, although this is probably the place 
+    //where most work is needed. Using baseline dev estimate, calculates a threshold for finding seed pixels. Requires
+    //a certain number of pixels to be above this threshold. Then includes connected pixels above lower threshold
+    "hysteresis_pre_blur_sigma": 2,
+    "hysteresis_low_sigma": 2.5,
+    "hysteresis_high_sigma": 7,
+    "hysteresis_min_seed_size": 5,
+    "threshold_mask_dilate_size":1,
+    
+    //DBSCAN clustering parameters. After clustering, we dilate the coords by N pixels to try to have smooth connected clusters
+    "DBSCAN_eps":7, 
+    "DBSCAN_min_samples":5
+
+    //We mask out signal regions and then interpolate backgrounds inside the masked regions with a gaussian filter
+    //"bgnd_mask_dilate_size": 15,
+    //"bgnd_interpolation_sigma":40
+}
