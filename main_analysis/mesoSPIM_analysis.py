@@ -127,9 +127,7 @@ def find2DClusters(frameNum):
   ##6. DBSCAN clustering##
   ########################
   #Cluster to join non-contiguous pixels into clusters
-  coords,labels = img_utils.getClustersDBSCAN(threshold_mask,
-                                              eps=CONFIG["DBSCAN_eps"],
-                                              min_samples=CONFIG["DBSCAN_min_samples"])
+  coords,labels = img_utils.getClustersConnectedComponents(threshold_mask)
 
   if GLOBALS_DICT["ENABLE_PLOTTING"]:
     plot_images["coords"] = coords
@@ -150,18 +148,117 @@ def find2DClusters(frameNum):
 ########################################################################################
 ########################################################################################
 
+def integrateClusters(frame_info):
+  #Set-up
+  CONFIG = GLOBALS_DICT["CONFIG"]
+  frameNum = frame_info["frameNum"]
+  coords = frame_info["coords"]
+  labels = frame_info["labels"]
+
+  ######################
+  ##1. Get light frame##
+  ######################
+  with h5py.File(GLOBALS_DICT["INPUT_FILENAME"], "r") as f:
+    img = f["data"][frameNum].astype(np.float32)
+
+    #Holds images at various states of processing
+    plot_images = {"frameNum":frameNum,
+                  "raw":None,"dark_and_hot_pix_corrected":None,
+                  "masked":None,"bgnd":None,"bgnd_subtracted":None}
+    
+    if GLOBALS_DICT["ENABLE_PLOTTING"]:
+      plot_images["raw"] = img.copy()
+
+    ##################################
+    ##2. Subtract dark, if requested##
+    ##################################
+    if GLOBALS_DICT["DARK_FRAME"] is not None:
+      img -= GLOBALS_DICT["DARK_FRAME"] 
+
+    ###########################
+    ##3. Deal with hot pixels##
+    ###########################
+    img,n_hot_pixels = img_utils.cleanHotPixels_medianSpike(img,
+                                                            nSigma=CONFIG["hotPixels_nSigma"],
+                                                            threshold=CONFIG["hotPixels_threshold"])
+  
+    if GLOBALS_DICT["ENABLE_PLOTTING"]: 
+      plot_images["dark_and_hot_pix_corrected"] = img.copy()
+
+    ##########################
+    ##4. Mask signal regions##
+    ##########################
+    background_mask = np.full(img.shape,True,dtype=bool)
+
+    if len(coords)>0:
+      background_mask[coords[:,0],coords[:,1]] = False
+
+    signal_mask = ~background_mask
+    bgnd_mask_dilate_size = CONFIG["bgnd_mask_dilate_size"]
+    signal_mask = ndimage.binary_dilation(
+        signal_mask,
+        structure=np.ones((bgnd_mask_dilate_size,bgnd_mask_dilate_size),dtype=bool)
+    )
+    background_mask = ~signal_mask
+
+    if GLOBALS_DICT["ENABLE_PLOTTING"]:
+      plot_images["masked"] = background_mask
+
+    #Calculate baseline and residual noise using only background pixels
+    baseline_estimate = np.nanmedian(img[background_mask])
+    residual_stdev_estimate = mad_std(img[background_mask],ignore_nan=True)
+
+    ####################################
+    ##5. Interpolate bgnd under pixels##
+    ####################################
+    sigma = CONFIG["bgnd_interpolation_sigma"]
+    interp_bgnd_frame = img_utils.interpolateBgnds(img,background_mask,sigma=sigma)
+
+    if GLOBALS_DICT["ENABLE_PLOTTING"]:
+      plot_images["bgnd"] = interp_bgnd_frame
+
+    ####################
+    ##7. subtract bgnd##
+    ####################
+    img -= interp_bgnd_frame
+
+    if GLOBALS_DICT["ENABLE_PLOTTING"]:
+      plot_images["bgnd_subtracted"] = img
+
+    ################
+    ##8. Integrate##
+    ################
+    pixel_brightnesses = img[coords[:,0],coords[:,1]]
+
+    if GLOBALS_DICT["ENABLE_PLOTTING"]:
+      print(len(coords),len(labels))
+      plot_images["coords"] = coords
+      plot_images["labels"] = labels
+      plotting_utils.showIntegralPlots(plot_images)
+
+    #Set brightness in frame_info for these coords/labels
+    frame_info["pixel_brightnesses"] = pixel_brightnesses
+    
+    #Overwrite bgnd, stdev, n_hot_pixels
+    frame_info["baseline_estimate"] = baseline_estimate
+    frame_info["residual_stdev_estimate"] = residual_stdev_estimate
+    frame_info["n_hot_pixels"] = n_hot_pixels
+
+  return frame_info
+
+########################################################################################
+########################################################################################
+########################################################################################
+########################################################################################
+########################################################################################
+########################################################################################
+
 #################
 ##MAIN FUNCTION##
 #################
 if __name__=="__main__":
   #Defaults
-  GLOBALS_DICT = {
-    "DARK_FRAME":None,
-    "METADATA_ONLY": False,
-    "ENABLE_PLOTTING": False,
-    "CONFIG": None,
-    "INPUT_FILENAME": None
-  }
+  GLOBALS_DICT = {"DARK_FRAME":None,"METADATA_ONLY": False,"ENABLE_PLOTTING": False,"CONFIG": None,"INPUT_FILENAME": None}
 
   ######################
   ##0. Parse arguments##
@@ -206,18 +303,19 @@ if __name__=="__main__":
     img_ys = inp_file["image_metadata"]["y"][start_frame_num:end_frame_num]
     img_zs = inp_file["image_metadata"]["z"][start_frame_num:end_frame_num]
     img_frameNum = np.arange(start_frame_num,end_frame_num)
+    nRows,nCols = inp_file["data"].shape[1:]
 
-  cluster_info = {}
+  frame_info = {}
   for i, frameNum in enumerate(img_frameNum):
-    cluster_info[frameNum] = {"img_x": img_xs[i],"img_y": img_ys[i],"img_z": img_zs[i],"coords": [],"labels": [],
-                              "baseline_estimate":-1,"residual_stdev_estimate":-1,"n_hot_pixels":-1}
+    frame_info[frameNum] = {"frameNum":frameNum,"img_x": img_xs[i],"img_y": img_ys[i],"img_z": img_zs[i],"coords": [],"labels": [],
+                            "baseline_estimate":-1,"residual_stdev_estimate":-1,"n_hot_pixels":-1}
 
   ##################################################################
   ##4. Generate a list of arguments to pass to our cluster finder.##
   ##################################################################
   #If we are stacking, then this is a list of lists of frames for each stack
   if stack_frames_flag:
-    frame_inputs = io_utils.GetUniqueStacks(cluster_info)
+    frame_inputs = img_utils.GetUniqueStacks(frame_info)
   else:
     frame_inputs = list(img_frameNum)     
 
@@ -231,16 +329,16 @@ if __name__=="__main__":
       #for stacked images
       if isinstance(frame_input,list):
         for frameNum in frame_input:
-          cluster_info[frameNum]["coords"] = resultsDict["coords"].copy()
-          cluster_info[frameNum]["labels"] = resultsDict["labels"].copy()
+          frame_info[frameNum]["coords"] = resultsDict["coords"].copy()
+          frame_info[frameNum]["labels"] = resultsDict["labels"].copy()
       #For single frames
       else:
         frameNum = frame_input
-        cluster_info[frameNum]["coords"] = resultsDict["coords"].copy()
-        cluster_info[frameNum]["labels"] = resultsDict["labels"].copy()
-        cluster_info[frameNum]["baseline_estimate"] = resultsDict["baseline_estimate"]
-        cluster_info[frameNum]["residual_stdev_estimate"] = resultsDict["residual_stdev_estimate"]
-        cluster_info[frameNum]["n_hot_pixels"] = resultsDict["n_hot_pixels"]
+        frame_info[frameNum]["coords"] = resultsDict["coords"].copy()
+        frame_info[frameNum]["labels"] = resultsDict["labels"].copy()
+        frame_info[frameNum]["baseline_estimate"] = resultsDict["baseline_estimate"]
+        frame_info[frameNum]["residual_stdev_estimate"] = resultsDict["residual_stdev_estimate"]
+        frame_info[frameNum]["n_hot_pixels"] = resultsDict["n_hot_pixels"]
   #Multi-threaded call
   else:
     with mp.Pool(initializer=init_worker, initargs=(GLOBALS_DICT,)) as pool:
@@ -249,26 +347,46 @@ if __name__=="__main__":
         #For stacked images
         if isinstance(frame_input,list):
           for frameNum in frame_input:
-            cluster_info[frameNum]["coords"] = resultsDict["coords"].copy()
-            cluster_info[frameNum]["labels"] = resultsDict["labels"].copy()
+            frame_info[frameNum]["coords"] = resultsDict["coords"].copy()
+            frame_info[frameNum]["labels"] = resultsDict["labels"].copy()
         #For single frames
         else:
           frameNum = frame_input
-          cluster_info[frameNum]["coords"] = resultsDict["coords"].copy()
-          cluster_info[frameNum]["labels"] = resultsDict["labels"].copy()
-          cluster_info[frameNum]["baseline_estimate"] = resultsDict["baseline_estimate"]
-          cluster_info[frameNum]["residual_stdev_estimate"] = resultsDict["residual_stdev_estimate"]
-          cluster_info[frameNum]["n_hot_pixels"] = resultsDict["n_hot_pixels"]
+          frame_info[frameNum]["coords"] = resultsDict["coords"].copy()
+          frame_info[frameNum]["labels"] = resultsDict["labels"].copy()
+          frame_info[frameNum]["baseline_estimate"] = resultsDict["baseline_estimate"]
+          frame_info[frameNum]["residual_stdev_estimate"] = resultsDict["residual_stdev_estimate"]
+          frame_info[frameNum]["n_hot_pixels"] = resultsDict["n_hot_pixels"]
 
   ###################################################
   ##6. Ensure clusters exist in more than one frame##
   ###################################################
   #Only if we are not stacking
   if not stack_frames_flag:
-    cluster_info = img_utils.crossFrameClusterCorrelation(cluster_info)
+    frame_info = img_utils.FilterSingleFrameClusters(frame_info,nRows,nCols)
 
   #########################
   ##7. Integrate clusters##
   #########################
-    #5. If not stacking        
-    #io_utils.WriteToFile(input_filename,output_filename,results,start_frame_num,end_frame_num)
+  if not GLOBALS_DICT["METADATA_ONLY"]:
+    integration_inputs = list(frame_info.values())
+
+    #Single-threaded call
+    if GLOBALS_DICT["ENABLE_PLOTTING"]:
+      for frame_input in tqdm.tqdm(integration_inputs):
+        resultsDict = integrateClusters(frame_input)
+        frameNum = resultsDict["frameNum"]
+        frame_info[frameNum] = resultsDict
+
+    #Multi-threaded call
+    else:
+      with mp.Pool(initializer=init_worker,initargs=(GLOBALS_DICT,)) as pool:
+        for resultsDict in tqdm.tqdm(pool.imap(integrateClusters,integration_inputs),
+                                    total=len(integration_inputs)):
+          frameNum = resultsDict["frameNum"]
+          frame_info[frameNum] = resultsDict
+
+  ####################
+  ##8. Write to file##
+  ####################
+  #io_utils.WriteToFile(output_filename,frame_info)

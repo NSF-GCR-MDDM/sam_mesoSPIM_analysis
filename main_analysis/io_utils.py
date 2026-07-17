@@ -86,23 +86,6 @@ def parseArgs():
           "stack_frames_flag":stack_frames
           }
 
-def GetUniqueStacks(cluster_info):
-  stacked_frame_dict = {}
-  for frameNum,values in cluster_info.items():
-    xy_tuple = (values["img_x"],values["img_y"])
-    if not xy_tuple in stacked_frame_dict:
-      stacked_frame_dict[xy_tuple] = [frameNum]
-    else:
-      stacked_frame_dict[xy_tuple].append(frameNum)
-      
-  print(f"Found {len(stacked_frame_dict)} unique (x,y) pairs to make into stacks. Unique stack coords are:")  
-  for xy_tuple in stacked_frame_dict.keys():
-    print(xy_tuple)
-
-  frame_inputs = list(stacked_frame_dict.values())  #Each element is a list of frames
-  return frame_inputs
-
-
 def WriteToFile(inp_filename,out_filename,results,startFrame,endFrame):
 
   #Load meta data - x,y,z coordinates of images from image_metadata in input file

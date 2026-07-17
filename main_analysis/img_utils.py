@@ -168,60 +168,19 @@ def computeThresholdMask(subtracted_frame,low,high,min_seed_size=1):
   return threshold_mask.astype(np.bool_)
 
 #Clusters
-def getClustersDBSCAN(threshold_mask,eps=7, min_samples=5):
-  coords = np.column_stack(np.nonzero(threshold_mask))
-  if len(coords) == 0:
-    return np.empty((0, 2), dtype=int), np.empty((0,), dtype=int)
-  
-  #Look up to 7 pix away for points, require minimum of 5 samples within eps=7 to consider it a cluster.
-  db = DBSCAN(eps=eps, min_samples=min_samples).fit(coords)
-  labels = db.labels_
+def getClustersConnectedComponents(threshold_mask):
+  #Label touching signal regions as separate clusters
+  labeled_mask,__ = ndimage.label(threshold_mask,structure=np.ones((3,3),dtype=bool))
 
-  #Keep clustered pixels
-  keep_mask = labels >= 0
-  coords_kept = coords[keep_mask] #coordinates to integrate
-  labels_kept = labels[keep_mask] #labels of those coordinates (which cluster they belong too)
+  coords = np.column_stack(np.nonzero(labeled_mask))
 
-  return coords_kept,labels_kept
+  if len(coords)==0:
+    return np.empty((0,2),dtype=int),np.empty((0,),dtype=int)
 
-'''
-def dilateClusters(coords,labels,shape,dilate_size=1):
-  h, w = shape
+  #zero-index the labels
+  labels = labeled_mask[coords[:,0],coords[:,1]] - 1
 
-  unique_labels = np.unique(labels)
-
-  #Extend coords by dilate_size pixels in all directions for each cluster separately
-  coords_kept_dilated = []
-  labels_kept_dilated = []
-
-  for label in unique_labels:
-    cluster_coords = coords[labels == label]
-
-    ymin = max(0, np.min(cluster_coords[:, 0]) - dilate_size)
-    ymax = min(h, np.max(cluster_coords[:, 0]) + dilate_size + 1)
-    xmin = max(0, np.min(cluster_coords[:, 1]) - dilate_size)
-    xmax = min(w, np.max(cluster_coords[:, 1]) + dilate_size + 1)
-
-    cluster_mask = np.zeros((ymax - ymin, xmax - xmin), dtype=bool)
-    cluster_mask[cluster_coords[:, 0] - ymin, cluster_coords[:, 1] - xmin] = True
-    cluster_mask = ndimage.binary_dilation(cluster_mask, structure=np.ones((2*dilate_size+1, 2*dilate_size+1), dtype=bool))
-
-    cluster_coords_dilated = np.column_stack(np.nonzero(cluster_mask))
-    cluster_coords_dilated[:, 0] += ymin
-    cluster_coords_dilated[:, 1] += xmin
-    cluster_labels_dilated = np.full(len(cluster_coords_dilated), label)
-
-    coords_kept_dilated.append(cluster_coords_dilated)
-    labels_kept_dilated.append(cluster_labels_dilated)
-
-  if len(coords_kept_dilated) > 0:
-    coords = np.vstack(coords_kept_dilated)
-    labels = np.concatenate(labels_kept_dilated)
-  else:
-    coords = np.empty((0, 2), dtype=int)
-    labels = np.empty((0,), dtype=int)
-
-  return coords, labels
+  return coords,labels
 
 def interpolateBgnds(img, bgnd_mask, sigma=40):
   smoothed_frame = img.copy()
@@ -244,7 +203,7 @@ def interpolateBgnds(img, bgnd_mask, sigma=40):
   interp_frame[~bgnd_mask] = interp_estimate[~bgnd_mask]
 
   return interp_frame
-
+'''
 def filterClustersByThreshold(coords,labels,img,threshold=750):
 
   unique_labels = np.unique(labels)
@@ -287,7 +246,77 @@ def filterClustersByMaxSize(coords,labels,max_cluster_size=500):
   return coords,labels
 '''
 
-def filterSingleFrameClusters(frameNums,cluster_info):
-  return
-  #Make a dict of unique img_x, img_y and tuple
-  #Step through 
+def GetUniqueStacks(cluster_info):
+  stacked_frame_dict = {}
+  for frameNum,values in cluster_info.items():
+    xy_tuple = (values["img_x"],values["img_y"])
+    if not xy_tuple in stacked_frame_dict:
+      stacked_frame_dict[xy_tuple] = [frameNum]
+    else:
+      stacked_frame_dict[xy_tuple].append(frameNum)
+      
+  print(f"Found {len(stacked_frame_dict)} unique (x,y) pairs to make into stacks. Unique stack coords are:")  
+  for xy_tuple in stacked_frame_dict.keys():
+    print(xy_tuple)
+
+  frame_inputs = list(stacked_frame_dict.values())  #Each element is a list of frames
+  return frame_inputs
+
+def FilterSingleFrameClusters(cluster_info,nRows,nCols):
+  #Get unique stacks i.e. lists of frames with same img_x, img_y
+  frame_stacks = GetUniqueStacks(cluster_info)
+
+  #Track how many clusters are removed
+  nRemoved=0
+
+  for stack in frame_stacks:
+    #Sort stack by Z      
+    stack.sort(key=lambda frameNum: cluster_info[frameNum]["img_z"])
+    
+    #Can't really filter if there's just one frame in the stack
+    if len(stack)==1:
+      continue
+
+    #Step through frameNum
+    for iframe,frameNum in enumerate(stack):
+      prevFrame = np.zeros((nRows,nCols),dtype=bool)
+      nextFrame = np.zeros((nRows,nCols),dtype=bool)
+
+      #Dump prev frame coords here.
+      if iframe>0:
+        prevCoords = cluster_info[stack[iframe-1]]["coords"]
+        prevFrame[prevCoords[:,0],prevCoords[:,1]] = True
+
+      #Dump next frame coords here.
+      if iframe<len(stack)-1:
+        nextCoords = cluster_info[stack[iframe+1]]["coords"]
+        nextFrame[nextCoords[:,0],nextCoords[:,1]] = True
+
+      #Get the coords and labels in the current frame
+      coords = cluster_info[frameNum]["coords"]
+      labels = cluster_info[frameNum]["labels"]
+
+      keep_mask = np.zeros(len(labels),dtype=bool)
+
+      #Step through clusters
+      unique_labels = np.unique(labels)
+      for label in unique_labels:
+        #Get the coords belonging to this label
+        cluster_mask = (labels==label)
+        cluster_coords = coords[cluster_mask]
+
+        #Integrate those coords in the neighboring frames
+        prevFrameIntegral = np.sum(prevFrame[cluster_coords[:,0],cluster_coords[:,1]])
+        nextFrameIntegral = np.sum(nextFrame[cluster_coords[:,0],cluster_coords[:,1]])
+
+        #If either is >0, we keep
+        if prevFrameIntegral>0 or nextFrameIntegral>0:
+          keep_mask[cluster_mask] = True
+        else:
+          nRemoved+=1
+      #Remove labels and coords for clusters with no neighboring-frame overlap
+      cluster_info[frameNum]["coords"] = coords[keep_mask]
+      cluster_info[frameNum]["labels"] = labels[keep_mask]
+
+  print(f"Removed {nRemoved} clusters without events in neighboring frames")
+  return cluster_info
