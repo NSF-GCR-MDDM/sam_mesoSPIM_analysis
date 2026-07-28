@@ -7,6 +7,13 @@ from astropy.stats import mad_std
 from scipy import ndimage
 import img_utils, plotting_utils, io_utils
 from scipy.ndimage import gaussian_filter
+import os
+#import psutil
+#process = psutil.Process(os.getpid())
+#import time
+
+#def printMemory(label):
+#  print(f"{label}: {process.memory_info().rss/1024**3:.2f} GB")
 
 #Globals used in multiprocessing calls
 GLOBALS_DICT = None

@@ -22,6 +22,7 @@ def parseArgs():
   if "data" not in inpFile:
     print("Error! No 'data' column in h5 file. Exiting!")
     sys.exit()
+    
   images = inpFile["data"]
   nImages = images.shape[0]
   inpFile.close()

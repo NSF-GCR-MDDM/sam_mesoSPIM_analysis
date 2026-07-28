@@ -31,12 +31,14 @@ def showPlots(plot_images):
         vmax = np.nanpercentile(image,max_per)
         ax.imshow(image,vmin=vmin,vmax=vmax,cmap="gray")
 
-      if outline and coords is not None and len(coords)>0:
-        for label in np.unique(labels):
-          outline_mask = np.zeros(raw.shape,dtype=bool)
-          cluster_coords = coords[labels==label]
-          outline_mask[cluster_coords[:,0],cluster_coords[:,1]] = True
-          ax.contour(outline_mask.astype(float),levels=[0.5],colors="red",linewidths=1.5)
+      outline_mask = np.zeros(raw.shape,dtype=bool)
+      if coords is not None and len(coords)>0:
+        outline_mask[coords[:,0],coords[:,1]] = True
+      if outline and np.any(outline_mask):
+        ax.contour(outline_mask.astype(float),
+                  levels=[0.5],
+                  colors="red",
+                  linewidths=1.5)
 
     ax.set_title(title)
     ax.axis("off")
@@ -92,12 +94,14 @@ def showIntegralPlots(plot_images):
 
         ax.imshow(image,vmin=vmin,vmax=vmax,cmap="gray")
 
-      if outline and coords is not None and len(coords)>0:
-        for label in np.unique(labels):
-          outline_mask = np.zeros(raw.shape,dtype=bool)
-          cluster_coords = coords[labels==label]
-          outline_mask[cluster_coords[:,0],cluster_coords[:,1]] = True
-          ax.contour(outline_mask.astype(float),levels=[0.5],colors="red",linewidths=1.5)
+      outline_mask = np.zeros(raw.shape,dtype=bool)
+      if coords is not None and len(coords)>0:
+        outline_mask[coords[:,0],coords[:,1]] = True
+      if outline and np.any(outline_mask):
+        ax.contour(outline_mask.astype(float),
+                  levels=[0.5],
+                  colors="red",
+                  linewidths=1.5)
 
     ax.set_title(title)
     ax.axis("off")
