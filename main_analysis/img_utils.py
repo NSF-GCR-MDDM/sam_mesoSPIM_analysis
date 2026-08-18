@@ -279,23 +279,29 @@ def FilterSingleFrameClusters(cluster_info,nRows,nCols):
 
     #Step through frameNum
     for iframe,frameNum in enumerate(stack):
+      #Make blank images to store clusters in current/next frame
       prevFrame = np.zeros((nRows,nCols),dtype=bool)
+      currentFrame = np.zeros((nRows,nCols),dtype=bool)
       nextFrame = np.zeros((nRows,nCols),dtype=bool)
 
-      #Dump prev frame coords here.
+      #Populate the previous/current/next frame images
       if iframe>0:
         prevCoords = cluster_info[stack[iframe-1]]["coords"]
         prevFrame[prevCoords[:,0],prevCoords[:,1]] = True
-
-      #Dump next frame coords here.
+      currentCoords = cluster_info[stack[iframe]]["coords"]
+      currentFrame[currentCoords[:,0],currentCoords[:,1]] = True
       if iframe<len(stack)-1:
         nextCoords = cluster_info[stack[iframe+1]]["coords"]
         nextFrame[nextCoords[:,0],nextCoords[:,1]] = True
+
+      #Find fixels that show up in current frame and either of neighboring frames
+      overlapFrame = currentFrame & (prevFrame | nextFrame)
 
       #Get the coords and labels in the current frame
       coords = cluster_info[frameNum]["coords"]
       labels = cluster_info[frameNum]["labels"]
 
+      #Stores the clusters we keep because they have a neighboring pix
       keep_mask = np.zeros(len(labels),dtype=bool)
 
       #Step through clusters
@@ -305,15 +311,12 @@ def FilterSingleFrameClusters(cluster_info,nRows,nCols):
         cluster_mask = (labels==label)
         cluster_coords = coords[cluster_mask]
 
-        #Integrate those coords in the neighboring frames
-        prevFrameIntegral = np.sum(prevFrame[cluster_coords[:,0],cluster_coords[:,1]])
-        nextFrameIntegral = np.sum(nextFrame[cluster_coords[:,0],cluster_coords[:,1]])
-
-        #If either is >0, we keep
-        if prevFrameIntegral>0 or nextFrameIntegral>0:
+        #Keep the entire cluster if any of its pixels overlap a neighboring frame
+        if np.any(overlapFrame[cluster_coords[:,0],cluster_coords[:,1]]):
           keep_mask[cluster_mask] = True
         else:
           nRemoved+=1
+
       #Remove labels and coords for clusters with no neighboring-frame overlap
       cluster_info[frameNum]["coords"] = coords[keep_mask]
       cluster_info[frameNum]["labels"] = labels[keep_mask]

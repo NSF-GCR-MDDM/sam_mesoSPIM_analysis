@@ -1,3 +1,56 @@
+########################################################################################
+## ANALYSIS PIPELINE STATUS
+########################################################################################
+#
+# CURRENT PIPELINE:
+#
+# 1. Read frame metadata and initialize frame_info
+#
+# 2. find2DClusters()
+#    - Load one image
+#    - Dark subtraction
+#    - Hot-pixel correction
+#    - Initial background subtraction
+#    - Hysteresis thresholding
+#    - Threshold-mask dilation
+#    - Connected-component labeling
+#
+# 3. FilterSingleFrameClusters()
+#    - Group frames by img_x,img_y
+#    - Sort each stack by img_z
+#    - Remove 2D clusters with no overlap in either neighboring slice
+#
+# 4. AddSingleSlice3DDilation()
+#    - NEXT STEP
+#    - OR together the original filtered masks from z-1, z, and z+1
+#    - Do not propagate already-dilated masks through the stack
+#    - Recalculate connected-component labels in each resulting frame
+#
+# 5. integrateClusters()
+#    - Reload original image
+#    - Dark subtraction
+#    - Hot-pixel correction
+#    - Mask surviving signal pixels
+#    - Interpolate background under signal regions
+#    - Background subtraction
+#    - Store brightness for each surviving pixel
+#
+# 6. WriteToFile()
+#    - Restore and verify output using the current frame_info format
+#
+# REMAINING WORK:
+# - Implement AddSingleSlice3DDilation()
+# - Restore and test WriteToFile()
+# - Check existing code for bugs
+# - Add option to save clusters rejected by FilterSingleFrameClusters()
+#
+# SEPARATE CODE:
+# - 3D clustering and PSF deconvolution
+# - Interactive 3D viewing of clusters
+# - Image registration
+#
+########################################################################################
+
 #Generic script for analyzing mesospim data
 import multiprocessing as mp
 import numpy as np
@@ -8,12 +61,15 @@ from scipy import ndimage
 import img_utils, plotting_utils, io_utils
 from scipy.ndimage import gaussian_filter
 import os
-#import psutil
-#process = psutil.Process(os.getpid())
-#import time
 
-#def printMemory(label):
-#  print(f"{label}: {process.memory_info().rss/1024**3:.2f} GB")
+#Debugging
+'''
+import psutil
+process = psutil.Process(os.getpid())
+import time
+def printMemory(label):
+  print(f"{label}: {process.memory_info().rss/1024**3:.2f} GB")
+'''
 
 #Globals used in multiprocessing calls
 GLOBALS_DICT = None
@@ -24,10 +80,9 @@ def init_worker(globals_dict):
 ########################################################################################
 ########################################################################################
 ########################################################################################
-
-#Find clusters in image specified by frame number. If frameNumbers is more than one element, stack the frames and then use that to find clusters.
-#Returns a dict containing the clustered pixels and labels for each frame, along with some metadata about the frame
-def find2DClusters(frameNum):
+#Find clusters in image specified by frame number. If frameNumbers is more than one element, stack the frames and then use that stack to find clusters.
+#Returns a dict containing the clustered pixels and labels for each frame, along with some metadata about the frame.
+def findClusters(frameNum):
   #Set-up
   CONFIG = GLOBALS_DICT["CONFIG"]
 
@@ -42,12 +97,13 @@ def find2DClusters(frameNum):
     with h5py.File(GLOBALS_DICT["INPUT_FILENAME"], "r") as f:
       img = f["data"][frameNum].astype(np.float32)
 
-  #Holds images at various states of processing
+  #Holds images at various states of processing. Only filled if ENABLE_PLOTTING is set.
   plot_images = {"frameNum":frameNum,
                  "raw":None,"dark_and_hot_pix_corrected":None,
                  "bgnd_estimate":None,"bgnd_subtracted":None,"blurred":None,
                  "threshold_mask":None,"coords":None,"labels":None}
-  
+
+  #Store the raw image
   if GLOBALS_DICT["ENABLE_PLOTTING"]:
     plot_images["raw"] = img.copy()
 
@@ -63,7 +119,8 @@ def find2DClusters(frameNum):
   img,n_hot_pixels = img_utils.cleanHotPixels_medianSpike(img,
                                                          nSigma=CONFIG["hotPixels_nSigma"],
                                                          threshold=CONFIG["hotPixels_threshold"])
-  
+
+  #Store the hox pixel corrected and dark-corrected image
   if GLOBALS_DICT["ENABLE_PLOTTING"]: 
     plot_images["dark_and_hot_pix_corrected"] = img.copy()
 
@@ -71,27 +128,28 @@ def find2DClusters(frameNum):
   ##4. Estimate background##
   ##########################
   #Two approaches being tested: Median filter, and 2D CMA filter
-  #Median
+  #Median - more of a standard algorithm
   if CONFIG["bgnd_estimate_type"]=="median":
     bgnd = img_utils.estimateBackground(img,
                                         median_filter_kernel=CONFIG["median_kernel_size"],
                                         gaussian_filter_sigma=CONFIG["median_blur_sigma"],
                                         downsample=CONFIG["median_downsample"])
+  #CMA - seems to be working better, quicker.
   elif CONFIG["bgnd_estimate_type"]=="cma":
-    #CMA
     bgnd = img_utils.estimateBgndCMA(img,
                                      halfwidth=CONFIG["cma_halfwidth"],
                                      reject_threshold=CONFIG["cma_reject_thresh"])
-    #We do this outside so we can accelerate the CMA filtering with numba
+    #We apply this outside our bgnd estimae so we can accelerate the CMA filtering using numba
     bgnd = gaussian_filter(bgnd, sigma=CONFIG["cma_blur_sigma"])
   
   #Subtract the bgnd
   img -= bgnd
 
-  #Estimate background level, standard deviation.
+  #Estimate background level, standard deviation
   baseline_estimate = np.nanmedian(bgnd)
   residual_stdev_estimate = mad_std(img, ignore_nan=True)
 
+  #Store the background estimate, if plotting
   if GLOBALS_DICT["ENABLE_PLOTTING"]:
     plot_images["bgnd_estimate"] = bgnd
     plot_images["bgnd_subtracted"] = img.copy()
@@ -114,7 +172,7 @@ def find2DClusters(frameNum):
   img = ndimage.gaussian_filter(img, sigma=CONFIG["hysteresis_pre_blur_sigma"])
   
   #Compute hysteresis threshold mask
-  blurred_noise = mad_std(img, ignore_nan=True)
+  blurred_noise = mad_std(img, ignore_nan=True) #Different from residual_stdev_estimate since we did a gaussian blur first
   threshold_mask = img_utils.computeThresholdMask(img,
                                                   CONFIG["hysteresis_low_sigma"]*blurred_noise,
                                                   CONFIG["hysteresis_high_sigma"]*blurred_noise,
@@ -126,13 +184,14 @@ def find2DClusters(frameNum):
                                            structure=np.ones((2*CONFIG["threshold_mask_dilate_size"]+1,2*CONFIG["threshold_mask_dilate_size"]+1),
                                            dtype=bool))
 
+  #Store blurred and threshold mask if plotting
   if GLOBALS_DICT["ENABLE_PLOTTING"]:
     plot_images["blurred"] = img.copy()
     plot_images["threshold_mask"] = threshold_mask
 
-  ########################
-  ##6. DBSCAN clustering##
-  ########################
+  ################
+  ##6 clustering##
+  ################
   #Cluster to join non-contiguous pixels into clusters
   coords,labels = img_utils.getClustersConnectedComponents(threshold_mask)
 
@@ -154,7 +213,8 @@ def find2DClusters(frameNum):
 ########################################################################################
 ########################################################################################
 ########################################################################################
-
+#Takes frames and pre-existing clusters, and integrates them. First does dark/hot pixel correction. Then
+#masks cluster regions, interpolates bgnd, and integrates. 
 def integrateClusters(frame_info):
   #Set-up
   CONFIG = GLOBALS_DICT["CONFIG"]
@@ -332,7 +392,7 @@ if __name__=="__main__":
   #Single-threaded call
   if GLOBALS_DICT["ENABLE_PLOTTING"]:
     for frame_input in tqdm.tqdm(frame_inputs):
-      resultsDict = find2DClusters(frame_input)
+      resultsDict = findClusters(frame_input)
       #for stacked images
       if isinstance(frame_input,list):
         for frameNum in frame_input:
@@ -366,11 +426,12 @@ if __name__=="__main__":
           frame_info[frameNum]["n_hot_pixels"] = resultsDict["n_hot_pixels"]
 
   ###################################################
-  ##6. Ensure clusters exist in more than one frame##
-  ###################################################
+  ##6. For non-stacked
   #Only if we are not stacking
   if not stack_frames_flag:
     frame_info = img_utils.FilterSingleFrameClusters(frame_info,nRows,nCols)
+
+  #Dilate clusters so we get pixels from the neighboring slice
 
   #########################
   ##7. Integrate clusters##
