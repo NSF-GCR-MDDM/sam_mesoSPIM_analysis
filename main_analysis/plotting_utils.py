@@ -6,8 +6,27 @@ from scipy import ndimage
 from skimage.segmentation import find_boundaries
 from scipy import ndimage
 
-def showPlots(plot_images):
-  frameNum = plot_images["frameNum"]
+def show_cluster_plots(plot_images):
+  """
+    Display intermediate images from the 2D cluster-finding pipeline.
+
+    The raw image, corrected image, estimated background, background-subtracted
+    image, blurred image, threshold mask, and final clustered pixels are shown
+    in a shared-axis grid. Clustered pixels are outlined on the final threshold
+    mask and raw-image panels.
+
+    Parameters
+    ----------
+    plot_images : dict
+        Dictionary containing the intermediate images and clustering results.
+        Expected entries are ``raw``, ``dark_and_hot_pix_corrected``,
+        ``bgnd_estimate``, ``bgnd_subtracted``, ``blurred``,
+        ``threshold_mask``, ``coords``, and ``labels``.
+
+    Returns
+    -------
+    None
+  """
   raw = plot_images["raw"]
   coords = plot_images["coords"]
   labels = plot_images["labels"]
@@ -31,10 +50,9 @@ def showPlots(plot_images):
         vmax = np.nanpercentile(image,max_per)
         ax.imshow(image,vmin=vmin,vmax=vmax,cmap="gray")
 
-      outline_mask = np.zeros(raw.shape,dtype=bool)
-      if coords is not None and len(coords)>0:
+      if outline and coords is not None and len(coords)>0:
+        outline_mask = np.zeros(raw.shape,dtype=bool)
         outline_mask[coords[:,0],coords[:,1]] = True
-      if outline and np.any(outline_mask):
         ax.contour(outline_mask.astype(float),
                   levels=[0.5],
                   colors="red",
@@ -45,11 +63,6 @@ def showPlots(plot_images):
     #ax.set_xlim(500,2000)
     #ax.set_ylim(2000,500)
 
-  if isinstance(frameNum,list):
-    fig.suptitle(f"Stacked frames {frameNum}")
-  else:
-    fig.suptitle(f"Frame {frameNum}")
-
   plt.tight_layout(rect=[0,0,1,0.96])
   plt.savefig("all.png",dpi=300,bbox_inches="tight")
   plt.show()
@@ -57,8 +70,26 @@ def showPlots(plot_images):
 
 
 
-def showIntegralPlots(plot_images):
-  frameNum = plot_images["frameNum"]
+def show_integral_plots(plot_images):
+  """
+  Display intermediate images from the cluster-integration pipeline.
+
+  The raw image, corrected image, background mask, interpolated background,
+  background-subtracted image, and integrated cluster regions are shown in
+  a shared-axis grid. Clustered pixels are outlined on the final integrated
+  image.
+
+  Parameters
+  ----------
+  plot_images : dict
+      Dictionary containing the intermediate images and clustering results.
+      Expected entries are ``raw``, ``dark_and_hot_pix_corrected``,
+      ``masked``, ``bgnd``, ``bgnd_subtracted``, ``coords``, and ``labels``.
+
+  Returns
+  -------
+  None
+  """
   raw = plot_images["raw"]
   coords = plot_images["coords"]
   labels = plot_images["labels"]
@@ -94,10 +125,9 @@ def showIntegralPlots(plot_images):
 
         ax.imshow(image,vmin=vmin,vmax=vmax,cmap="gray")
 
-      outline_mask = np.zeros(raw.shape,dtype=bool)
-      if coords is not None and len(coords)>0:
+      if outline and coords is not None and len(coords)>0:
+        outline_mask = np.zeros(raw.shape,dtype=bool)
         outline_mask[coords[:,0],coords[:,1]] = True
-      if outline and np.any(outline_mask):
         ax.contour(outline_mask.astype(float),
                   levels=[0.5],
                   colors="red",
@@ -105,10 +135,7 @@ def showIntegralPlots(plot_images):
 
     ax.set_title(title)
     ax.axis("off")
-    #ax.set_xlim(500,2000)
-    #ax.set_ylim(2000,500)
 
-  fig.suptitle(f"Frame {frameNum}")
   plt.tight_layout(rect=[0,0,1,0.96])
   plt.savefig("integral.png",dpi=300,bbox_inches="tight")
   plt.show()
