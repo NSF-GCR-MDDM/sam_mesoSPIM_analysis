@@ -176,7 +176,7 @@ if __name__=="__main__":
   ##6. Filter out clusters that exist only in a single frame##
   ############################################################
   #Ignored if we found clusters on stacked images
-  if not args["stack_frames_flag"]:
+  if not args["stack_frames_flag"] and not args["metadata_only_flag"]:
     frame_info = img_utils.filter_single_frame_clusters(frame_info,nRows,nCols)
 
   #########################

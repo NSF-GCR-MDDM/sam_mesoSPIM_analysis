@@ -79,6 +79,7 @@ def parse_args():
       print(f"Error! No 'data' column in dark h5 file {args.darkFile}")
       sys.exit()
     darkFile.close()
+    print(f"Analysis uses dark frame from {darkFile}")
 
   #Handle user-supplied start and end frame numbers
   startFrame = args.startFrame
@@ -111,18 +112,22 @@ def parse_args():
   plot_clusters_flag=False
   if args.PLOT_CLUSTERS:
     plot_clusters_flag = True
+    print("Plotting cluster output")
   plot_integrals_flag=False
   if args.PLOT_INTEGRALS:
     plot_integrals_flag = True
+    print("Plotting integration output")
   #Do metadata analysis only flag
   metadata_only = False
   if args.METADATA_ONLY:
     metadata_only = True
+    print("Calculating metadata only!")
   #Decide whether we are stacking all frames together for cluster finding
   stack_frames = False
   xy_pairs = {}
   if args.STACK_FRAMES:
     stack_frames = True
+    print("Stacking frames based on unique (img_x,img_y) types in data set")
   
   return {"input_filename":args.input,
           "output_filename":args.output,
@@ -305,7 +310,7 @@ def write_to_h5(out_filename,frame_info):
     out_file.create_dataset("cluster_label",data=cluster_labels)
     out_file.create_dataset("cluster_integral",data=cluster_integrals)
     out_file.create_dataset("cluster_peak_brightness",data=cluster_peaks)
-    out_file.create_dataset("cluster_length_pix",data=cluster_lengths)
+    out_file.create_dataset("cluster_length_um",data=cluster_lengths)
 
     #Image-level
     out_file.create_dataset("img_frameNum",data=np.asarray(img_frameNums))
@@ -354,7 +359,7 @@ def write_to_root(out_filename,frame_info):
   cluster_label = array("i",[0])
   cluster_integral = array("f",[0])
   cluster_peak_brightness = array("f",[0])
-  cluster_length_pix = array("f",[0])
+  cluster_length_um = array("f",[0])
 
   cluster_tree.Branch("frameNum",frameNum,"frameNum/I")
   cluster_tree.Branch("img_x",img_x,"img_x/D")
@@ -363,7 +368,7 @@ def write_to_root(out_filename,frame_info):
   cluster_tree.Branch("cluster_label",cluster_label,"cluster_label/I")
   cluster_tree.Branch("cluster_integral",cluster_integral,"cluster_integral/F")
   cluster_tree.Branch("cluster_peak_brightness",cluster_peak_brightness,"cluster_peak_brightness/F")
-  cluster_tree.Branch("cluster_length_pix",cluster_length_pix,"cluster_length_pix/F")
+  cluster_tree.Branch("cluster_length_um",cluster_length_um,"cluster_length_um/F")
 
   #Pixel-level vectors
   pix_xs = ROOT.std.vector("unsigned short")()
@@ -425,7 +430,7 @@ def write_to_root(out_filename,frame_info):
       cluster_label[0] = label
       cluster_integral[0] = frame.cluster_integrals[i]
       cluster_peak_brightness[0] = frame.cluster_peaks[i]
-      cluster_length_pix[0] = frame.cluster_lengths[i]
+      cluster_length_um[0] = frame.cluster_lengths[i]
 
       #Clear vectors from previous cluster
       pix_xs.clear()
