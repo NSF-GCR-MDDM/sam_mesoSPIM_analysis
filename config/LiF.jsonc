@@ -14,7 +14,7 @@
     "median_blur_sigma": 10,        //For smoothing estimate after median filter
     //CMA bgnd estimate parameters
     "cma_halfwidth": 25,            //Calculates a running moving average over rows or columns using 2x this many values
-    "cma_reject_thresh": 4,         //If a point is more than this many sigma above the current moving average, do not include it
+    "cma_reject_threshold": 4,         //If a point is more than this many sigma above the current moving average, do not include it
     "cma_blur_sigma": 12,           //Large scale gaussian filter following CMA to smooth out artifacts
 
     //Current approach is to use hysteresis thresholding for finding signal regions. Using baseline dev estimate, 
@@ -27,6 +27,6 @@
     "threshold_mask_dilate_size": 1,
 
     //We mask out signal regions and then interpolate backgrounds inside the masked regions with a gaussian filter
-    "bgnd_mask_dilate_size": 15,
+    "bgnd_mask_dilate_size": 7,     //Actual mask used is 2*this value + 1
     "bgnd_interpolation_sigma":10
 }

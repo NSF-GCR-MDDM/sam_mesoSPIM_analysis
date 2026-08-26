@@ -48,7 +48,8 @@ def show_cluster_plots(plot_images):
       else:
         vmin = np.nanpercentile(image,min_per)
         vmax = np.nanpercentile(image,max_per)
-        ax.imshow(image,vmin=vmin,vmax=vmax,cmap="gray")
+        im = ax.imshow(image,vmin=vmin,vmax=vmax,cmap="gray")  
+        fig.colorbar(im,ax=ax,fraction=0.046,pad=0.04)
 
       if outline and coords is not None and len(coords)>0:
         outline_mask = np.zeros(raw.shape,dtype=bool)
@@ -123,7 +124,8 @@ def show_integral_plots(plot_images):
           vmin = np.nanpercentile(image,min_per)
           vmax = np.nanpercentile(image,max_per)
 
-        ax.imshow(image,vmin=vmin,vmax=vmax,cmap="gray")
+        im = ax.imshow(image,vmin=vmin,vmax=vmax,cmap="gray")
+        fig.colorbar(im,ax=ax,fraction=0.046,pad=0.04)
 
       if outline and coords is not None and len(coords)>0:
         outline_mask = np.zeros(raw.shape,dtype=bool)

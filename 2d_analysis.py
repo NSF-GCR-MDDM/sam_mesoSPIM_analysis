@@ -52,7 +52,7 @@ Remaining Work
 --------------
 - Print out 1D hists of track length, brightness, integral of clusters along with 2D histograms, for quick debugging
 - Add an option to save clusters rejected by neighboring-slice filtering.
-- Check the existing pipeline for bugs.
+- Add comprehensive validation of configuration parameters and incompatible command-line options.
 - Investigate optional single-slice z dilation for downstream PSF deconvolution.
 
 Separate Analysis
@@ -67,7 +67,7 @@ import tqdm
 import h5py
 from astropy.stats import mad_std
 from scipy import ndimage
-import img_utils, io_utils
+from utils import img_utils, io_utils
 from scipy.ndimage import gaussian_filter
 import os
 
@@ -107,7 +107,7 @@ if __name__=="__main__":
 
   frame_info = {}
   for i, frameNum in enumerate(img_frameNum):
-    frame_info[frameNum] = img_utils.Frame(frameNum,img_xs[i],img_ys[i],img_zs[i])
+    frame_info[frameNum] = img_utils.Frame(frameNum,img_xs[i],img_ys[i],img_zs[i],nRows,nCols,args["config_args"]["pixel_size_um"])
 
   ##################################################################
   ##4. Generate a list of arguments to pass to our cluster finder.##
@@ -124,7 +124,7 @@ if __name__=="__main__":
   else:
     #Lazy-loading
     inpFile = h5py.File(args["input_filename"],"r")
-    frames_to_process = (inpFile["data"][i].astype(np.float32) for i in img_frameNum)
+    frames_to_process = (inpFile["data"][i] for i in img_frameNum)
 
   ####################
   ##5. Find clusters##
@@ -176,7 +176,7 @@ if __name__=="__main__":
   ##6. Filter out clusters that exist only in a single frame##
   ############################################################
   #Ignored if we found clusters on stacked images
-  if not args["stack_frames_flag"] and not args["metadata_only_flag"]:
+  if not args["stack_frames_flag"] and not args["metadata_only_flag"] and not args["disable_neighbor_filtering"]:
     frame_info = img_utils.filter_single_frame_clusters(frame_info,nRows,nCols)
 
   #########################
@@ -194,6 +194,9 @@ if __name__=="__main__":
         resultsDict = img_utils.integrate_clusters(frame)
         frameNum = resultsDict["frameNum"]
         frame_info[frameNum].intensities = resultsDict["intensities"]
+        frame_info[frameNum].baseline_estimate = resultsDict["baseline_estimate"]
+        frame_info[frameNum].residual_stdev_estimate = resultsDict["residual_stdev_estimate"]
+        frame_info[frameNum].n_hot_pixels = resultsDict["n_hot_pixels"]
 
     #Multi-threaded call
     else:
@@ -201,6 +204,9 @@ if __name__=="__main__":
         for resultsDict in tqdm.tqdm(pool.imap(img_utils.integrate_clusters,frames),total=len(frames)):
           frameNum = resultsDict["frameNum"]
           frame_info[frameNum].intensities = resultsDict["intensities"]
+          frame_info[frameNum].baseline_estimate = resultsDict["baseline_estimate"]
+          frame_info[frameNum].residual_stdev_estimate = resultsDict["residual_stdev_estimate"]
+          frame_info[frameNum].n_hot_pixels = resultsDict["n_hot_pixels"]
 
   ######################################
   ##8. Calculate 2D cluster quantities##

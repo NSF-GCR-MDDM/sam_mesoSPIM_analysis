@@ -10,7 +10,7 @@ from sklearn.cluster import DBSCAN
 from photutils.background import Background2D
 import h5py
 from numba import njit
-import plotting_utils
+from utils import plotting_utils
 
 class Frame:
   """
@@ -27,11 +27,14 @@ class Frame:
   img_z : float
       Physical z coordinate associated with the image frame.
   """
-  def __init__(self,frameNum,img_x,img_y,img_z):
+  def __init__(self,frameNum,img_x,img_y,img_z, nRows, nCols, pixel_size_um):
     self.frameNum = frameNum
     self.img_x = img_x
     self.img_y = img_y
     self.img_z = img_z
+    self.nRows = nRows
+    self.nCols = nCols
+    self.pixel_size_um = pixel_size_um
 
     self.coords = np.empty((0,2),dtype=int)
     self.labels = np.empty((0,),dtype=int)
@@ -47,9 +50,9 @@ class Frame:
     self.cluster_labels = np.empty((0,),dtype=int)
     self.cluster_integrals = np.empty((0,),dtype=np.float32)
     self.cluster_peaks = np.empty((0,),dtype=np.float32)
-    self.cluster_lengths = np.empty((0,),dtype=np.float32)
+    self.cluster_lengths_um = np.empty((0,),dtype=np.float32)
+    self.cluster_sizes_um2 = np.empty((0,),dtype=np.float32)
 
-#Globals used in multiprocessing calls
 GLOBALS_DICT = None
 def init_worker(globals_dict):
   """
@@ -69,31 +72,31 @@ def init_worker(globals_dict):
   GLOBALS_DICT = globals_dict
 
 def combine_darks(darks,sigma_thresh=5):
-    """
-    Combine multiple dark frames into a single averaged dark image.
+  """
+  Combine multiple dark frames into a single averaged dark image.
 
-    The input frames are sigma clipped before averaging to suppress outliers.
+  The input frames are sigma clipped before averaging to suppress outliers.
 
-    Parameters
-    ----------
-    darks : array-like
-        Numpy array of dark images with shape (n_frames, n_rows, n_cols).
-    sigma_thresh : float, optional
-        Sigma threshold used for clipping outlier values of a pixel between different dark frames.
+  Parameters
+  ----------
+  darks : array-like
+      Numpy array of dark images with shape (n_frames, n_rows, n_cols).
+  sigma_thresh : float, optional
+      Sigma threshold used for clipping outlier values of a pixel between different dark frames.
 
-    Returns
-    -------
-    numpy.ndarray
-        Combined dark image with shape (n_rows, n_cols) and dtype float32.
-    """
-    dark_ccds = [ccdp.CCDData(darks[i], unit=u.adu) for i in range(darks.shape[0])]
-    combined_dark_ccd = ccdp.combine(dark_ccds, method='average', sigma_clip=True, 
-                                     sigma_clip_low_thresh=sigma_thresh, sigma_clip_high_thresh=sigma_thresh, 
-                                     sigma_clip_func=np.ma.median, 
-                                     sigma_clip_dev_func=mad_std)
-    dark_frame = combined_dark_ccd.data.astype(np.float32)
-    del dark_ccds
-    return dark_frame
+  Returns
+  -------
+  numpy.ndarray
+      Combined dark image with shape (n_rows, n_cols) and dtype float32.
+  """
+  dark_ccds = [ccdp.CCDData(darks[i], unit=u.adu) for i in range(darks.shape[0])]
+  combined_dark_ccd = ccdp.combine(dark_ccds, method='average', sigma_clip=True, 
+                                    sigma_clip_low_thresh=sigma_thresh, sigma_clip_high_thresh=sigma_thresh, 
+                                    sigma_clip_func=np.ma.median, 
+                                    sigma_clip_dev_func=mad_std)
+  dark_frame = combined_dark_ccd.data.astype(np.float32)
+  del dark_ccds
+  return dark_frame
 
 def get_unique_stack_frame_nums(frame_info):
   """
@@ -118,7 +121,7 @@ def get_unique_stack_frame_nums(frame_info):
     else:
       stacked_frame_dict[xy_tuple].append(frame.frameNum)
       
-  print(f"Found {len(stacked_frame_dict)} unique (x,y) pairs to make into stacks. Unique stack coords are:")  
+  print(f"Found {len(stacked_frame_dict)} unique (x,y) image stacks. Stack coords are:")
   for xy_tuple in stacked_frame_dict.keys():
     print(xy_tuple)
 
@@ -387,9 +390,9 @@ def compute_threshold_mask(subtracted_frame,low,high,min_seed_size=1):
   high_mask = subtracted_frame > high
 
   if min_seed_size > 1:
-    high_mask = morphology.remove_small_objects(high_mask, max_size=min_seed_size - 1)
+    high_mask = morphology.remove_small_objects(high_mask,max_size=min_seed_size - 1,connectivity=2)
 
-  threshold_mask = binary_propagation(high_mask, mask=low_mask)
+  threshold_mask = binary_propagation(high_mask,structure=np.ones((3,3),dtype=bool),mask=low_mask)
 
   #Return threshold mask
   return threshold_mask.astype(np.bool_)
@@ -432,10 +435,10 @@ def interpolate_backgrounds_gaussian(img,bgnd_mask,sigma=40):
   """
   Estimate the image background using masked Gaussian interpolation.
 
-  Pixels identified as signal are excluded from the background estimate.
-  The remaining image is Gaussian smoothed and normalized by the smoothed
-  background-mask weights to produce a continuous background estimate over
-  the full image.
+  We apply a gaussian filter to the background pixels. This spreads some of their
+  intensities into masked regions. We reweight those intensities by a gaussian blur
+  to the mask itself, yielding the expected intensity fraction in the hole. We re-
+  weight to get the actual background in the hole.
 
   Parameters
   ----------
@@ -455,9 +458,14 @@ def interpolate_backgrounds_gaussian(img,bgnd_mask,sigma=40):
   smoothed_frame = img.copy()
   smoothed_frame[~bgnd_mask] = 0
 
-  blurred_vals = ndimage.gaussian_filter(smoothed_frame,sigma=sigma)
-  blurred_weights = ndimage.gaussian_filter(bgnd_mask.astype(np.float32),sigma=sigma)
+  blurred_vals = ndimage.gaussian_filter(smoothed_frame,sigma=sigma,truncate=6)
+  blurred_weights = ndimage.gaussian_filter(bgnd_mask.astype(np.float32),sigma=sigma,truncate=6)
 
+  if np.any(~bgnd_mask):
+    min_weight = np.min(blurred_weights[~bgnd_mask])
+    if min_weight < 1e-3:
+      print(f"WARNING: Poorly constrained background interpolation in large masked region, can try to increase 'bgnd_interpolation_sigma' up from {sigma}")
+      
   interp_estimate = np.divide(blurred_vals,blurred_weights,out=np.zeros_like(blurred_vals),where=blurred_weights>0)
 
   return interp_estimate
@@ -496,7 +504,13 @@ def filter_single_frame_clusters(cluster_info,nRows,nCols):
   for stack in frame_stacks:
     #Sort stack by Z      
     stack.sort(key=lambda frameNum: cluster_info[frameNum].img_z)
-    
+
+    #Warn if neighbor clusters are far apart, with "far" being 20um
+    for i in range(len(stack)-1):
+      dz = abs(cluster_info[stack[i+1]].img_z-cluster_info[stack[i]].img_z)
+      if dz>20:
+        print(f"WARNING: Frames {stack[i]} and {stack[i+1]} are separated by {dz:.1f} um; neighboring-slice filtering may be unreliable")
+
     #Can't really filter if there's just one frame in the stack
     if len(stack)==1:
       continue
@@ -588,6 +602,7 @@ def find_clusters(img):
       n_hot_pixels : int
           Number of hot pixels identified and corrected.
   """
+  img = img.astype(np.float32)
   #Set-up
   CONFIG = GLOBALS_DICT["CONFIG"]
 
@@ -622,7 +637,7 @@ def find_clusters(img):
     bgnd = estimate_background_median(img,median_filter_kernel=CONFIG["median_kernel_size"],gaussian_filter_sigma=CONFIG["median_blur_sigma"],downsample=CONFIG["median_downsample"])
   #CMA - seems to be working better, quicker.
   elif CONFIG["bgnd_estimate_type"]=="cma":
-    bgnd = estimate_background_CMA(img)
+    bgnd = estimate_background_CMA(img,halfwidth=CONFIG["cma_halfwidth"],reject_threshold=CONFIG["cma_reject_threshold"])
     #We apply this outside our bgnd estimae so we can accelerate the CMA filtering using numba
     bgnd = gaussian_filter(bgnd, sigma=CONFIG["cma_blur_sigma"])
 
@@ -678,15 +693,19 @@ def find_clusters(img):
   return {"coords":coords,"labels":labels,"baseline_estimate":baseline_estimate,"residual_stdev_estimate":residual_stdev_estimate,"n_hot_pixels":n_hot_pixels}
 
 def integrate_clusters(frame):
-
   """
-  Calculate background-subtracted intensities for previously identified pixels.
+  Integrate previously identified signal pixels and calculate image metadata.
 
   The original image is reloaded and corrected for the dark frame and hot
-  pixels. Previously identified signal pixels are masked and the mask is
-  dilated to exclude nearby signal from the background estimate. The
-  background beneath the masked region is interpolated and subtracted from
-  the image, and the intensity of each pixel in ``frame.coords`` is returned.
+  pixels. Previously identified signal regions are masked and the mask is
+  dilated to exclude nearby signal from the background estimate. A Gaussian
+  interpolation of the unmasked pixels is used to estimate and subtract the
+  image background.
+
+  The background-subtracted intensity of each pixel in ``frame.coords`` is
+  returned. The image baseline is estimated from corrected, unmasked
+  background pixels, and the residual noise is estimated from unmasked pixels
+  after background subtraction.
 
   Parameters
   ----------
@@ -697,14 +716,22 @@ def integrate_clusters(frame):
   Returns
   -------
   dict
-      Dictionary containing the integration results with the following
-      entries:
+      Dictionary containing the integration results and image metadata with
+      the following entries:
 
       frameNum : int
           Frame number corresponding to the integrated image.
       intensities : numpy.ndarray
           Background-subtracted intensity corresponding to each coordinate
           in ``frame.coords``.
+      baseline_estimate : float
+          Median intensity of the corrected image using only unmasked
+          background pixels.
+      residual_stdev_estimate : float
+          MAD standard deviation of the background-subtracted image using
+          only unmasked background pixels.
+      n_hot_pixels : int
+          Number of hot pixels identified and corrected.
   """
   #Set-up
   CONFIG = GLOBALS_DICT["CONFIG"]
@@ -736,7 +763,7 @@ def integrate_clusters(frame):
   ###########################
   ##3. Deal with hot pixels##
   ###########################
-  img,__ = clean_hot_pixels_median_spike(img,nSigma=CONFIG["hotPixels_nSigma"],threshold=CONFIG["hotPixels_threshold"])
+  img,n_hot_pixels = clean_hot_pixels_median_spike(img,nSigma=CONFIG["hotPixels_nSigma"],threshold=CONFIG["hotPixels_threshold"])
 
   if GLOBALS_DICT["PLOT_INTEGRALS"]:
     plot_images["dark_and_hot_pix_corrected"] = img.copy()
@@ -752,11 +779,14 @@ def integrate_clusters(frame):
   #Dilate signal regions before estimating the background
   if CONFIG["bgnd_mask_dilate_size"]>0:
     signal_mask = ~background_mask
-    signal_mask = ndimage.binary_dilation(signal_mask,structure=np.ones((CONFIG["bgnd_mask_dilate_size"],CONFIG["bgnd_mask_dilate_size"]),dtype=bool))
+    dilate_size = 2*CONFIG["bgnd_mask_dilate_size"]+1
+    signal_mask = ndimage.binary_dilation(signal_mask,structure=np.ones((dilate_size,dilate_size),dtype=bool))
     background_mask = ~signal_mask
 
   if GLOBALS_DICT["PLOT_INTEGRALS"]:
     plot_images["masked"] = background_mask
+
+  baseline_estimate = np.nanmedian(img[background_mask])
 
   ####################################
   ##5. Interpolate bgnd under pixels##
@@ -774,6 +804,8 @@ def integrate_clusters(frame):
   if GLOBALS_DICT["PLOT_INTEGRALS"]:
     plot_images["bgnd_subtracted"] = img.copy()
 
+  residual_stdev_estimate = mad_std(img[background_mask],ignore_nan=True)
+
   #################
   ##7. Integrate##
   #################
@@ -787,25 +819,31 @@ def integrate_clusters(frame):
   ##########
   ##Return##
   ##########
-  return {"frameNum":frameNum,"intensities":intensities}
+  return {"frameNum":frameNum,"intensities":intensities,
+          "baseline_estimate":baseline_estimate,"residual_stdev_estimate":residual_stdev_estimate,"n_hot_pixels":n_hot_pixels}
 
-def calc_cluster_quantities(frame,pixel_size_um=0.92,weak_pixel_fraction=0.1):
+def calc_cluster_quantities(frame,pixel_size_um=0.92,length_threshold_sigma=2):
   """
   Calculate 2D quantities for each cluster in a frame.
 
   The total background-subtracted intensity and peak pixel intensity are
   calculated using all pixels in each cluster. The 2D track length is
-  estimated as the maximum separation between cluster pixels after removing
-  the weakest fraction of pixels.
+  estimated as the maximum separation between cluster pixels whose
+  background-subtracted intensity exceeds a specified multiple of the
+  residual image noise.
 
   Parameters
   ----------
   frame : Frame
-      Frame object containing cluster coordinates, labels, and integrated
-      pixel intensities.
-  weak_pixel_fraction : float, optional
-      Fraction of the lowest-intensity pixels to exclude when calculating
-      track length.
+      Frame object containing cluster coordinates, labels, integrated pixel
+      intensities, and the residual image noise estimate.
+  pixel_size_um : float, optional
+      Physical pixel size in micrometers used to convert the maximum pixel
+      separation to track length.
+  length_threshold_sigma : float, optional
+      Minimum pixel intensity, in units of the residual image standard
+      deviation, required for a pixel to be included in the track-length
+      calculation.
 
   Returns
   -------
@@ -816,29 +854,32 @@ def calc_cluster_quantities(frame,pixel_size_um=0.92,weak_pixel_fraction=0.1):
   frame.cluster_labels = cluster_labels
   frame.cluster_integrals = np.empty(len(cluster_labels),dtype=np.float32)
   frame.cluster_peaks = np.empty(len(cluster_labels),dtype=np.float32)
-  frame.cluster_lengths = np.empty(len(cluster_labels),dtype=np.float32)
+  frame.cluster_lengths_um = np.empty(len(cluster_labels),dtype=np.float32)
+  frame.cluster_sizes_um2 = np.empty(len(cluster_labels),dtype=np.float32)
 
   for i,label in enumerate(cluster_labels):
     cluster_mask = (frame.labels==label)
     cluster_coords = frame.coords[cluster_mask]
     cluster_intensities = frame.intensities[cluster_mask]
 
-    #Calculate integrated and peak brightness
+    #Calculate integrals
     frame.cluster_integrals[i] = np.sum(cluster_intensities)
+
+    #Calculate peak pixels
     frame.cluster_peaks[i] = np.max(cluster_intensities)
 
-    #Remove weakest pixels before calculating track length
-    intensity_threshold = np.quantile(cluster_intensities,weak_pixel_fraction)
-    track_coords = cluster_coords[cluster_intensities>=intensity_threshold]
-
-    #Calculate maximum separation between remaining pixels
+    #Calculate track length, removing pixels below noise threshold
+    length_threshold = length_threshold_sigma*frame.residual_stdev_estimate
+    track_coords = cluster_coords[cluster_intensities>length_threshold]
     if len(track_coords)>1:
-      frame.cluster_lengths[i] = np.max(pdist(track_coords))*pixel_size_um
+      frame.cluster_lengths_um[i] = np.max(pdist(track_coords))*pixel_size_um
     else:
-      frame.cluster_lengths[i] = 0
+      frame.cluster_lengths_um[i] = 0
 
+    #Calculate size after removing pixels below threshold
+    frame.cluster_sizes_um2[i] = len(track_coords)*pixel_size_um*pixel_size_um
 
-#Removes clusters whose integral is below a specified threshold
+#TODO update
 def filter_clusters_by_integral_threshold(coords,labels,img,threshold=750):
 
   unique_labels = np.unique(labels)
@@ -863,7 +904,6 @@ def filter_clusters_by_integral_threshold(coords,labels,img,threshold=750):
   labels = labels[keep_mask]
   return coords,labels
 
-#Removes clusters whose size is above a specified threshold
 def filter_clusters_by_max_size(coords,labels,max_cluster_size=500):
   #Max cluster size cut
   if max_cluster_size > 0:

@@ -3,6 +3,8 @@ import h5py
 import argparse
 import numpy as np
 import json
+import uproot as up
+from utils import img_utils
 
 def parse_args():
   """
@@ -37,6 +39,9 @@ def parse_args():
   --STACK_FRAMES : flag, optional
       Average all frames sharing the same (img_x, img_y) position before
       cluster finding.
+  --DISABLE_NEIGHBOR_FILTERING : flag, optional
+      If set, disables requirement that clusters have component in one of the neighboring frames
+
 
   Returns
   -------
@@ -55,6 +60,7 @@ def parse_args():
   parser.add_argument('--PLOT_INTEGRALS', action='store_true', help="Run single-threaded, plot stages of cluster-integration")
   parser.add_argument('--METADATA_ONLY', action='store_true', help="Only does crude approximation of image parameters, helpful for selecting fiducial cuts")
   parser.add_argument('--STACK_FRAMES', action='store_true', help="Stack all frames per (x,y) pair to a single image, find coords from stacked img") 
+  parser.add_argument('--DISABLE_NEIGHBOR_FILTERING', action='store_true',help="Disable rejection of clusters without overlapping pixels in neighboring z slices")
   args = parser.parse_args()
 
   #Get light frames. Don't load into memory as the size can be large. Keep file handle
@@ -79,7 +85,7 @@ def parse_args():
       print(f"Error! No 'data' column in dark h5 file {args.darkFile}")
       sys.exit()
     darkFile.close()
-    print(f"Analysis uses dark frame from {darkFile}")
+    print(f"Analysis uses dark frame from {args.darkFile}")
 
   #Handle user-supplied start and end frame numbers
   startFrame = args.startFrame
@@ -122,6 +128,11 @@ def parse_args():
   if args.METADATA_ONLY:
     metadata_only = True
     print("Calculating metadata only!")
+  #Disable neighboring frame requirement for clusters
+  disable_neighbor_filtering = False
+  if args.DISABLE_NEIGHBOR_FILTERING:
+    disable_neighbor_filtering = True
+    print("Disabling neighbor requirement for clusters")
   #Decide whether we are stacking all frames together for cluster finding
   stack_frames = False
   xy_pairs = {}
@@ -138,7 +149,8 @@ def parse_args():
           "plot_clusters_flag":plot_clusters_flag,
           "plot_integrals_flag":plot_integrals_flag,
           "metadata_only_flag":metadata_only,
-          "stack_frames_flag":stack_frames
+          "stack_frames_flag":stack_frames,
+          "disable_neighbor_filtering":disable_neighbor_filtering
           }
 
 def write_to_file(out_filename,results):
@@ -195,13 +207,17 @@ def write_to_h5(out_filename,frame_info):
   cluster_labels = []
   cluster_integrals = []
   cluster_peaks = []
-  cluster_lengths = []
+  cluster_lengths_um = []
+  cluster_sizes_um2 = []
 
   #Image-level quantities
   img_frameNums = []
   img_xs = []
   img_ys = []
   img_zs = []
+  img_nRows = []
+  img_nCols = []
+  img_pixel_size_um = []
   img_nHotPixels = []
   img_baselines = []
   img_baseline_devs = []
@@ -235,7 +251,8 @@ def write_to_h5(out_filename,frame_info):
       cluster_labels.append(frame.cluster_labels)
       cluster_integrals.append(frame.cluster_integrals)
       cluster_peaks.append(frame.cluster_peaks)
-      cluster_lengths.append(frame.cluster_lengths)
+      cluster_lengths_um.append(frame.cluster_lengths_um)
+      cluster_sizes_um2.append(frame.cluster_sizes_um2)
 
     ################
     ##Image output##
@@ -244,6 +261,7 @@ def write_to_h5(out_filename,frame_info):
     img_xs.append(frame.img_x)
     img_ys.append(frame.img_y)
     img_zs.append(frame.img_z)
+    img_zs.append(frame.pixel_size_um)
     img_nHotPixels.append(frame.n_hot_pixels)
     img_baselines.append(frame.baseline_estimate)
     img_baseline_devs.append(frame.residual_stdev_estimate)
@@ -259,14 +277,14 @@ def write_to_h5(out_filename,frame_info):
     pix_ys = np.concatenate(pix_ys)
     pix_intensities = np.concatenate(pix_intensities)
   else:
-    pix_frameNums = np.array([])
-    pix_img_xs = np.array([])
-    pix_img_ys = np.array([])
-    pix_img_zs = np.array([])
-    pix_labels = np.array([])
-    pix_xs = np.array([])
-    pix_ys = np.array([])
-    pix_intensities = np.array([])
+    pix_frameNums = np.empty((0,),dtype=int)
+    pix_img_xs = np.empty((0,),dtype=float)
+    pix_img_ys = np.empty((0,),dtype=float)
+    pix_img_zs = np.empty((0,),dtype=float)
+    pix_labels = np.empty((0,),dtype=int)
+    pix_xs = np.empty((0,),dtype=int)
+    pix_ys = np.empty((0,),dtype=int)
+    pix_intensities = np.empty((0,),dtype=np.float32)
 
   #Flatten cluster arrays
   if len(cluster_frameNums)>0:
@@ -277,16 +295,18 @@ def write_to_h5(out_filename,frame_info):
     cluster_labels = np.concatenate(cluster_labels)
     cluster_integrals = np.concatenate(cluster_integrals)
     cluster_peaks = np.concatenate(cluster_peaks)
-    cluster_lengths = np.concatenate(cluster_lengths)
-  else:
-    cluster_frameNums = np.array([])
-    cluster_img_xs = np.array([])
-    cluster_img_ys = np.array([])
-    cluster_img_zs = np.array([])
-    cluster_labels = np.array([])
-    cluster_integrals = np.array([])
-    cluster_peaks = np.array([])
-    cluster_lengths = np.array([])
+    cluster_lengths_um = np.concatenate(cluster_lengths_um)
+    cluster_sizes_um2 = np.concatenate(cluster_sizes_um2)
+  else:  
+    cluster_frameNums = np.empty((0,),dtype=int)
+    cluster_img_xs = np.empty((0,),dtype=float)
+    cluster_img_ys = np.empty((0,),dtype=float)
+    cluster_img_zs = np.empty((0,),dtype=float)
+    cluster_labels = np.empty((0,),dtype=int)
+    cluster_integrals = np.empty((0,),dtype=np.float32)
+    cluster_peaks = np.empty((0,),dtype=np.float32)
+    cluster_lengths_um = np.empty((0,),dtype=np.float32)
+    cluster_sizes_um2 = np.empty((0,),dtype=np.float32)
 
   #################
   ##Write datasets##
@@ -307,10 +327,11 @@ def write_to_h5(out_filename,frame_info):
     out_file.create_dataset("cluster_img_x",data=cluster_img_xs)
     out_file.create_dataset("cluster_img_y",data=cluster_img_ys)
     out_file.create_dataset("cluster_img_z",data=cluster_img_zs)
-    out_file.create_dataset("cluster_label",data=cluster_labels)
-    out_file.create_dataset("cluster_integral",data=cluster_integrals)
-    out_file.create_dataset("cluster_peak_brightness",data=cluster_peaks)
-    out_file.create_dataset("cluster_length_um",data=cluster_lengths)
+    out_file.create_dataset("cluster_labels",data=cluster_labels)
+    out_file.create_dataset("cluster_integrals",data=cluster_integrals)
+    out_file.create_dataset("cluster_peaks",data=cluster_peaks)
+    out_file.create_dataset("cluster_lengths_um",data=cluster_lengths_um)
+    out_file.create_dataset("cluster_sizes_um2",data=cluster_sizes_um2)
 
     #Image-level
     out_file.create_dataset("img_frameNum",data=np.asarray(img_frameNums))
@@ -320,11 +341,11 @@ def write_to_h5(out_filename,frame_info):
     out_file.create_dataset("img_nHotPixels",data=np.asarray(img_nHotPixels))
     out_file.create_dataset("img_baseline",data=np.asarray(img_baselines))
     out_file.create_dataset("img_baseline_dev",data=np.asarray(img_baseline_devs))
+    out_file.create_dataset("img_nRows",data=np.asarray(img_nRows))
+    out_file.create_dataset("img_nCols",data=np.asarray(img_nCols))
+    out_file.create_dataset("img_pixel_size_um",data=np.asarray(img_pixel_size_um))
 
 def write_to_root(out_filename,frame_info):
-  import ROOT
-  from array import array
-
   """
   Write processed cluster and image data to a ROOT file.
 
@@ -344,6 +365,9 @@ def write_to_root(out_filename,frame_info):
   -------
   None
   """
+  import ROOT
+  from array import array
+
   out_file = ROOT.TFile(out_filename,"RECREATE")
 
   ##################
@@ -356,19 +380,21 @@ def write_to_root(out_filename,frame_info):
   img_x = array("d",[0])
   img_y = array("d",[0])
   img_z = array("d",[0])
-  cluster_label = array("i",[0])
-  cluster_integral = array("f",[0])
-  cluster_peak_brightness = array("f",[0])
-  cluster_length_um = array("f",[0])
+  cluster_labels = array("i",[0])
+  cluster_integrals = array("f",[0])
+  cluster_peaks = array("f",[0])
+  cluster_lengths_um = array("f",[0])
+  cluster_sizes_um2 = array("f",[0])
 
   cluster_tree.Branch("frameNum",frameNum,"frameNum/I")
   cluster_tree.Branch("img_x",img_x,"img_x/D")
   cluster_tree.Branch("img_y",img_y,"img_y/D")
   cluster_tree.Branch("img_z",img_z,"img_z/D")
-  cluster_tree.Branch("cluster_label",cluster_label,"cluster_label/I")
-  cluster_tree.Branch("cluster_integral",cluster_integral,"cluster_integral/F")
-  cluster_tree.Branch("cluster_peak_brightness",cluster_peak_brightness,"cluster_peak_brightness/F")
-  cluster_tree.Branch("cluster_length_um",cluster_length_um,"cluster_length_um/F")
+  cluster_tree.Branch("cluster_labels",cluster_labels,"cluster_labels/I")
+  cluster_tree.Branch("cluster_integrals",cluster_integrals,"cluster_integrals/F")
+  cluster_tree.Branch("cluster_peaks",cluster_peaks,"cluster_peaks/F")
+  cluster_tree.Branch("cluster_lengths_um",cluster_lengths_um,"cluster_lengths_um/F")
+  cluster_tree.Branch("cluster_sizes_um2",cluster_sizes_um2,"cluster_sizes_um2/F")
 
   #Pixel-level vectors
   pix_xs = ROOT.std.vector("unsigned short")()
@@ -390,6 +416,9 @@ def write_to_root(out_filename,frame_info):
   image_x = array("d",[0])
   image_y = array("d",[0])
   image_z = array("d",[0])
+  image_nCols = array("i",[0])
+  image_nRows = array("i",[0])
+  image_pixel_size_um = array("f",[0])
   img_nHotPixels = array("i",[0])
   img_baseline = array("f",[0])
   img_baseline_dev = array("f",[0])
@@ -398,6 +427,9 @@ def write_to_root(out_filename,frame_info):
   image_tree.Branch("img_x",image_x,"img_x/D")
   image_tree.Branch("img_y",image_y,"img_y/D")
   image_tree.Branch("img_z",image_z,"img_z/D")
+  image_tree.Branch("img_nRows",image_nRows,"img_nRows/I")
+  image_tree.Branch("img_nCols",image_nCols,"img_nCols/I")
+  image_tree.Branch("img_pixel_size_um",image_pixel_size_um,"image_pixel_size_um/F")
   image_tree.Branch("nHotPixels",img_nHotPixels,"nHotPixels/I")
   image_tree.Branch("baseline",img_baseline,"baseline/F")
   image_tree.Branch("baseline_dev",img_baseline_dev,"baseline_dev/F")
@@ -411,6 +443,9 @@ def write_to_root(out_filename,frame_info):
     image_x[0] = frame.img_x
     image_y[0] = frame.img_y
     image_z[0] = frame.img_z
+    image_nRows[0] = frame.nRows
+    image_nCols[0] = frame.nCols
+    image_pixel_size_um[0] = frame.pixel_size_um
     img_nHotPixels[0] = frame.n_hot_pixels
     img_baseline[0] = frame.baseline_estimate
     img_baseline_dev[0] = frame.residual_stdev_estimate
@@ -427,10 +462,11 @@ def write_to_root(out_filename,frame_info):
       img_x[0] = frame.img_x
       img_y[0] = frame.img_y
       img_z[0] = frame.img_z
-      cluster_label[0] = label
-      cluster_integral[0] = frame.cluster_integrals[i]
-      cluster_peak_brightness[0] = frame.cluster_peaks[i]
-      cluster_length_um[0] = frame.cluster_lengths[i]
+      cluster_labels[0] = label
+      cluster_integrals[0] = frame.cluster_integrals[i]
+      cluster_peaks[0] = frame.cluster_peaks[i]
+      cluster_lengths_um[0] = frame.cluster_lengths_um[i]
+      cluster_sizes_um2[0] = frame.cluster_sizes_um2[i]
 
       #Clear vectors from previous cluster
       pix_xs.clear()
@@ -454,3 +490,113 @@ def write_to_root(out_filename,frame_info):
   cluster_tree.Write()
   image_tree.Write()
   out_file.Close()
+
+def load_cluster_file(inp_filename):
+  if inp_filename.endswith(".root"):
+    cluster_dict = load_root_cluster_file(inp_filename)
+  #else:
+  #  cluster_dict = load_h5_cluster_file(inp_filename)
+  return cluster_dict
+
+def load_root_cluster_file(inp_filename):
+  """
+  Load a ROOT cluster file into a dictionary of Frame objects.
+
+  Parameters
+  ----------
+  inp_filename : str
+      Input ROOT filename.
+
+  Returns
+  -------
+  dict
+      Dictionary of Frame objects indexed by frame number.
+  """
+
+  frame_info = {}
+  with up.open(inp_filename) as inp_file:
+    image_tree = inp_file["images"]
+
+    frameNums = image_tree["frameNum"].array(library="np")
+    img_xs = image_tree["img_x"].array(library="np")
+    img_ys = image_tree["img_y"].array(library="np")
+    img_zs = image_tree["img_z"].array(library="np")
+    img_nRows = image_tree["img_nRows"].array(library="np")
+    img_nCols = image_tree["img_nCols"].array(library="np")
+    img_pixel_size_um = image_tree["img_pixel_size_um"].array(library="np")
+
+    #Per pixel quantities
+    coords = {}
+    labels = {}
+    intensities = {}
+
+    #Make a blank Frame for each frame
+    for i,frameNum in enumerate(frameNums):
+      frame_info[frameNum] = img_utils.Frame(frameNum,img_xs[i],img_ys[i],img_zs[i],img_nRows[i],img_nCols[i],img_pixel_size_um[i])
+
+    ###################
+    ##2D cluster data##
+    ###################
+    cluster_tree = inp_file["clusters"]
+
+    clusters = cluster_tree.arrays(["frameNum",
+                                    "cluster_labels","cluster_integrals","cluster_peaks","cluster_lengths_um","cluster_sizes_um2",
+                                    "pix_x","pix_y","pix_intensity"],
+                                    library="ak")
+    for i in range(len(clusters)):
+      frameNum = clusters["frameNum"][i]
+      label = clusters["cluster_labels"][i]
+
+      frame = frame_info[frameNum]
+
+      pix_x = np.asarray(clusters["pix_x"][i],dtype=int)
+      pix_y = np.asarray(clusters["pix_y"][i],dtype=int)
+      pix_intensities = np.asarray(clusters["pix_intensity"][i],dtype=np.float32)
+
+      pix_coords = np.column_stack((pix_y,pix_x))
+      pix_labels = np.full(len(pix_coords),label,dtype=int)
+
+      #Pixel-level quantities
+      frame.coords = np.concatenate((frame.coords,pix_coords))
+      frame.labels = np.concatenate((frame.labels,pix_labels))
+      frame.intensities = np.concatenate((frame.intensities,pix_intensities))
+
+      #2D cluster-level quantities
+      frame.cluster_labels = np.append(frame.cluster_labels,label)
+      frame.cluster_integrals = np.append(frame.cluster_integrals,clusters["cluster_integrals"][i])
+      frame.cluster_peaks = np.append(frame.cluster_peaks,clusters["cluster_peaks"][i])
+      frame.cluster_lengths_um = np.append(frame.cluster_lengths_um,clusters["cluster_lengths_um"][i])
+      frame.cluster_sizes_um2 = np.append(frame.cluster_sizes_um2,clusters["cluster_sizes_um2"][i])
+
+  return frame_info
+
+#def load_h5_cluster_file(inp_filename):
+
+def write_3d_clusters(out_filename,clusters_dict):
+  labels = []
+  xs_um = []
+  ys_um = []
+  zs_um = []
+  intensities = []
+
+  for label,cluster in clusters_dict.items():
+    nPixels = len(cluster.xs_um)
+
+    labels.append(np.full(nPixels,label,dtype=int))
+    xs_um.append(cluster.xs_um)
+    ys_um.append(cluster.ys_um)
+    zs_um.append(cluster.zs_um)
+    intensities.append(cluster.intensities)
+
+  labels = np.concatenate(labels)
+  xs_um = np.concatenate(xs_um)
+  ys_um = np.concatenate(ys_um)
+  zs_um = np.concatenate(zs_um)
+  intensities = np.concatenate(intensities)
+
+  with h5py.File(out_filename,"w") as out_file:
+    out_file.create_dataset("cluster_labels",data=labels)
+    out_file.create_dataset("xs_um",data=xs_um)
+    out_file.create_dataset("ys_um",data=ys_um)
+    out_file.create_dataset("zs_um",data=zs_um)
+    out_file.create_dataset("intensities",data=intensities)
