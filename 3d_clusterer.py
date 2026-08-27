@@ -41,8 +41,16 @@ for frame_nums in stack_frame_nums.values():
 threeD_clusters_dict = cluster_3d_utils.get_3d_clusters(twoD_cluster_dict,stack_frame_nums)
 print(f"Reduced {n_2d_clusters} 2D clusters to {len(threeD_clusters_dict.keys())} 3D clusters")
 
-#Calculate cluster quantities
+#Due to the merging process, the 2D clusters can be potentially out of z-order in the 3D cluster. 
+#We sort them and make the Zs relative to the first
+for cluster in threeD_clusters_dict.values():
+  cluster_3d_utils.sort_2d_clusters_and_make_z_relative(cluster)
 
+#################################
+##Calculate 3D track properties##
+#################################
+for cluster in threeD_clusters_dict.values():
+  cluster_3d_utils.calc_cluster_properties(cluster,reject_threshold_sigma=1)
 
 #Write
 io_utils.write_3d_clusters(out_filename,threeD_clusters_dict)

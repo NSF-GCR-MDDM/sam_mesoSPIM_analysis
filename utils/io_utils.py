@@ -209,6 +209,8 @@ def write_to_h5(out_filename,frame_info):
   cluster_peaks = []
   cluster_lengths_um = []
   cluster_sizes_um2 = []
+  cluster_x_sizes_um = []
+  cluster_y_sizes_um = []
 
   #Image-level quantities
   img_frameNums = []
@@ -253,6 +255,8 @@ def write_to_h5(out_filename,frame_info):
       cluster_peaks.append(frame.cluster_peaks)
       cluster_lengths_um.append(frame.cluster_lengths_um)
       cluster_sizes_um2.append(frame.cluster_sizes_um2)
+      cluster_x_sizes_um.append(frame.cluster_x_sizes_um)
+      cluster_y_sizes_um.append(frame.cluster_y_sizes_um)
 
     ################
     ##Image output##
@@ -297,6 +301,8 @@ def write_to_h5(out_filename,frame_info):
     cluster_peaks = np.concatenate(cluster_peaks)
     cluster_lengths_um = np.concatenate(cluster_lengths_um)
     cluster_sizes_um2 = np.concatenate(cluster_sizes_um2)
+    cluster_x_sizes_um = np.concatenate(cluster_x_sizes_um)
+    cluster_y_sizes_um = np.concatenate(cluster_y_sizes_um)
   else:  
     cluster_frameNums = np.empty((0,),dtype=int)
     cluster_img_xs = np.empty((0,),dtype=float)
@@ -332,6 +338,8 @@ def write_to_h5(out_filename,frame_info):
     out_file.create_dataset("cluster_peaks",data=cluster_peaks)
     out_file.create_dataset("cluster_lengths_um",data=cluster_lengths_um)
     out_file.create_dataset("cluster_sizes_um2",data=cluster_sizes_um2)
+    out_file.create_dataset("cluster_x_sizes_um",data=cluster_x_sizes_um)
+    out_file.create_dataset("cluster_y_sizes_um",data=cluster_y_sizes_um)
 
     #Image-level
     out_file.create_dataset("img_frameNum",data=np.asarray(img_frameNums))
@@ -385,6 +393,8 @@ def write_to_root(out_filename,frame_info):
   cluster_peaks = array("f",[0])
   cluster_lengths_um = array("f",[0])
   cluster_sizes_um2 = array("f",[0])
+  cluster_x_sizes_um = array("f",[0])
+  cluster_y_sizes_um = array("f",[0])
 
   cluster_tree.Branch("frameNum",frameNum,"frameNum/I")
   cluster_tree.Branch("img_x",img_x,"img_x/D")
@@ -395,6 +405,8 @@ def write_to_root(out_filename,frame_info):
   cluster_tree.Branch("cluster_peaks",cluster_peaks,"cluster_peaks/F")
   cluster_tree.Branch("cluster_lengths_um",cluster_lengths_um,"cluster_lengths_um/F")
   cluster_tree.Branch("cluster_sizes_um2",cluster_sizes_um2,"cluster_sizes_um2/F")
+  cluster_tree.Branch("cluster_x_sizes_um",cluster_x_sizes_um,"cluster_x_sizes_um/F")
+  cluster_tree.Branch("cluster_y_sizes_um",cluster_y_sizes_um,"cluster_y_sizes_um/F")
 
   #Pixel-level vectors
   pix_xs = ROOT.std.vector("unsigned short")()
@@ -467,6 +479,8 @@ def write_to_root(out_filename,frame_info):
       cluster_peaks[0] = frame.cluster_peaks[i]
       cluster_lengths_um[0] = frame.cluster_lengths_um[i]
       cluster_sizes_um2[0] = frame.cluster_sizes_um2[i]
+      cluster_x_sizes_um[0] = frame.cluster_x_sizes_um[i]
+      cluster_y_sizes_um[0] = frame.cluster_y_sizes_um[i]
 
       #Clear vectors from previous cluster
       pix_xs.clear()
@@ -524,6 +538,7 @@ def load_root_cluster_file(inp_filename):
     img_nRows = image_tree["img_nRows"].array(library="np")
     img_nCols = image_tree["img_nCols"].array(library="np")
     img_pixel_size_um = image_tree["img_pixel_size_um"].array(library="np")
+    img_baseline_residuals = image_tree["baseline_dev"].array(library="np")
 
     #Per pixel quantities
     coords = {}
@@ -533,6 +548,7 @@ def load_root_cluster_file(inp_filename):
     #Make a blank Frame for each frame
     for i,frameNum in enumerate(frameNums):
       frame_info[frameNum] = img_utils.Frame(frameNum,img_xs[i],img_ys[i],img_zs[i],img_nRows[i],img_nCols[i],img_pixel_size_um[i])
+      frame_info[frameNum].residual_stdev_estimate = img_baseline_residuals[i]
 
     ###################
     ##2D cluster data##
@@ -573,30 +589,293 @@ def load_root_cluster_file(inp_filename):
 #def load_h5_cluster_file(inp_filename):
 
 def write_3d_clusters(out_filename,clusters_dict):
-  labels = []
+  if out_filename.endswith(".root"):
+    write_3d_clusters_root(out_filename,clusters_dict)
+  else:
+    write_3d_clusters_h5(out_filename,clusters_dict)
+
+def write_3d_clusters_h5(out_filename,clusters_dict):
+
+  ########################
+  ##Pixel-level quantities##
+  ########################
+  pix_cluster_labels = []
   xs_um = []
   ys_um = []
   zs_um = []
   intensities = []
 
+  ##########################
+  ##3D cluster quantities##
+  ##########################
+  cluster_labels = []
+  pixel_sizes_um = []
+
+  x_sizes_um = []
+  y_sizes_um = []
+  z_sizes_um = []
+
+  center_xs_um = []
+  center_ys_um = []
+  center_zs_um = []
+
+  lengths_um = []
+  volumes_um3 = []
+  integrals = []
+  peaks = []
+
+  ##################################
+  ##Constituent 2D cluster quantities##
+  ##################################
+  twoD_cluster_labels = []
+  twoD_lengths_um = []
+  twoD_sizes_um2 = []
+  twoD_integrals = []
+  twoD_peaks = []
+  twoD_relative_zs_um = []
+  twoD_residual_stdev_estimates = []
+
   for label,cluster in clusters_dict.items():
+    ################
+    ##Pixel output##
+    ################
     nPixels = len(cluster.xs_um)
 
-    labels.append(np.full(nPixels,label,dtype=int))
+    pix_cluster_labels.append(np.full(nPixels,label,dtype=int))
     xs_um.append(cluster.xs_um)
     ys_um.append(cluster.ys_um)
     zs_um.append(cluster.zs_um)
     intensities.append(cluster.intensities)
 
-  labels = np.concatenate(labels)
+    #######################
+    ##3D cluster output##
+    #######################
+    cluster_labels.append(label)
+    pixel_sizes_um.append(cluster.pixel_size_um)
+
+    x_sizes_um.append(cluster.x_size_um)
+    y_sizes_um.append(cluster.y_size_um)
+    z_sizes_um.append(cluster.z_size_um)
+
+    center_xs_um.append(cluster.center_x_um)
+    center_ys_um.append(cluster.center_y_um)
+    center_zs_um.append(cluster.center_z_um)
+
+    lengths_um.append(cluster.length_um)
+    volumes_um3.append(cluster.volume_um3)
+    integrals.append(cluster.integral)
+    peaks.append(cluster.peak)
+
+    ######################
+    ##2D cluster output##
+    ######################
+    nTwoD = len(cluster.twoD_lengths_um)
+
+    twoD_cluster_labels.append(np.full(nTwoD,label,dtype=int))
+    twoD_lengths_um.append(cluster.twoD_lengths_um)
+    twoD_sizes_um2.append(cluster.twoD_sizes_um2)
+    twoD_integrals.append(cluster.twoD_integrals)
+    twoD_peaks.append(cluster.twoD_peaks)
+    twoD_relative_zs_um.append(cluster.twoD_relative_zs_um)
+    twoD_residual_stdev_estimates.append(cluster.twoD_residual_stdev_estimates)
+
+  ##################
+  ##Flatten arrays##
+  ##################
+  pix_cluster_labels = np.concatenate(pix_cluster_labels)
   xs_um = np.concatenate(xs_um)
   ys_um = np.concatenate(ys_um)
   zs_um = np.concatenate(zs_um)
   intensities = np.concatenate(intensities)
 
+  twoD_cluster_labels = np.concatenate(twoD_cluster_labels)
+  twoD_lengths_um = np.concatenate(twoD_lengths_um)
+  twoD_sizes_um2 = np.concatenate(twoD_sizes_um2)
+  twoD_integrals = np.concatenate(twoD_integrals)
+  twoD_peaks = np.concatenate(twoD_peaks)
+  twoD_relative_zs_um = np.concatenate(twoD_relative_zs_um)
+  twoD_residual_stdev_estimates = np.concatenate(twoD_residual_stdev_estimates)
+
+  ##################
+  ##Write datasets##
+  ##################
   with h5py.File(out_filename,"w") as out_file:
-    out_file.create_dataset("cluster_labels",data=labels)
-    out_file.create_dataset("xs_um",data=xs_um)
-    out_file.create_dataset("ys_um",data=ys_um)
-    out_file.create_dataset("zs_um",data=zs_um)
-    out_file.create_dataset("intensities",data=intensities)
+
+    #Pixel-level
+    out_file.create_dataset("pix_cluster_label",data=pix_cluster_labels)
+    out_file.create_dataset("pix_x_um",data=xs_um)
+    out_file.create_dataset("pix_y_um",data=ys_um)
+    out_file.create_dataset("pix_z_um",data=zs_um)
+    out_file.create_dataset("pix_intensity",data=intensities)
+
+    #3D cluster-level
+    out_file.create_dataset("cluster_label",data=np.asarray(cluster_labels))
+    out_file.create_dataset("cluster_pixel_size_um",data=np.asarray(pixel_sizes_um))
+
+    out_file.create_dataset("cluster_x_size_um",data=np.asarray(x_sizes_um))
+    out_file.create_dataset("cluster_y_size_um",data=np.asarray(y_sizes_um))
+    out_file.create_dataset("cluster_z_size_um",data=np.asarray(z_sizes_um))
+
+    out_file.create_dataset("cluster_center_x_um",data=np.asarray(center_xs_um))
+    out_file.create_dataset("cluster_center_y_um",data=np.asarray(center_ys_um))
+    out_file.create_dataset("cluster_center_z_um",data=np.asarray(center_zs_um))
+
+    out_file.create_dataset("cluster_length_um",data=np.asarray(lengths_um))
+    out_file.create_dataset("cluster_volume_um3",data=np.asarray(volumes_um3))
+    out_file.create_dataset("cluster_integral",data=np.asarray(integrals))
+    out_file.create_dataset("cluster_peak",data=np.asarray(peaks))
+
+    #Constituent 2D cluster-level
+    out_file.create_dataset("twoD_cluster_label",data=twoD_cluster_labels)
+    out_file.create_dataset("twoD_length_um",data=twoD_lengths_um)
+    out_file.create_dataset("twoD_size_um2",data=twoD_sizes_um2)
+    out_file.create_dataset("twoD_integral",data=twoD_integrals)
+    out_file.create_dataset("twoD_peak",data=twoD_peaks)
+    out_file.create_dataset("twoD_relative_z_um",data=twoD_relative_zs_um)
+    out_file.create_dataset("twoD_residual_stdev_estimate",
+                            data=twoD_residual_stdev_estimates)
+
+
+def write_3d_clusters_root(out_filename,clusters_dict):
+  import ROOT
+  from array import array
+
+  out_file = ROOT.TFile(out_filename,"RECREATE")
+
+  cluster_tree = ROOT.TTree("clusters","3D cluster information")
+
+  ########################
+  ##3D cluster properties##
+  ########################
+  cluster_label = array("i",[0])
+  pixel_size_um = array("f",[0])
+
+  x_size_um = array("f",[0])
+  y_size_um = array("f",[0])
+  z_size_um = array("f",[0])
+
+  center_x_um = array("f",[0])
+  center_y_um = array("f",[0])
+  center_z_um = array("f",[0])
+
+  length_um = array("f",[0])
+  volume_um3 = array("f",[0])
+  integral = array("f",[0])
+  peak = array("f",[0])
+
+  cluster_tree.Branch("cluster_label",cluster_label,"cluster_label/I")
+  cluster_tree.Branch("pixel_size_um",pixel_size_um,"pixel_size_um/F")
+
+  cluster_tree.Branch("x_size_um",x_size_um,"x_size_um/F")
+  cluster_tree.Branch("y_size_um",y_size_um,"y_size_um/F")
+  cluster_tree.Branch("z_size_um",z_size_um,"z_size_um/F")
+
+  cluster_tree.Branch("center_x_um",center_x_um,"center_x_um/F")
+  cluster_tree.Branch("center_y_um",center_y_um,"center_y_um/F")
+  cluster_tree.Branch("center_z_um",center_z_um,"center_z_um/F")
+
+  cluster_tree.Branch("length_um",length_um,"length_um/F")
+  cluster_tree.Branch("volume_um3",volume_um3,"volume_um3/F")
+  cluster_tree.Branch("integral",integral,"integral/F")
+  cluster_tree.Branch("peak",peak,"peak/F")
+
+  ######################
+  ##3D pixel quantities##
+  ######################
+  pix_x_um = ROOT.std.vector("float")()
+  pix_y_um = ROOT.std.vector("float")()
+  pix_z_um = ROOT.std.vector("float")()
+  pix_intensity = ROOT.std.vector("float")()
+
+  cluster_tree.Branch("pix_x_um",pix_x_um)
+  cluster_tree.Branch("pix_y_um",pix_y_um)
+  cluster_tree.Branch("pix_z_um",pix_z_um)
+  cluster_tree.Branch("pix_intensity",pix_intensity)
+
+  ######################################
+  ##Constituent 2D cluster quantities##
+  ######################################
+  twoD_length_um = ROOT.std.vector("float")()
+  twoD_size_um2 = ROOT.std.vector("float")()
+  twoD_integral = ROOT.std.vector("float")()
+  twoD_peak = ROOT.std.vector("float")()
+  twoD_relative_z_um = ROOT.std.vector("float")()
+  twoD_residual_stdev_estimate = ROOT.std.vector("float")()
+
+  cluster_tree.Branch("twoD_length_um",twoD_length_um)
+  cluster_tree.Branch("twoD_size_um2",twoD_size_um2)
+  cluster_tree.Branch("twoD_integral",twoD_integral)
+  cluster_tree.Branch("twoD_peak",twoD_peak)
+  cluster_tree.Branch("twoD_relative_z_um",twoD_relative_z_um)
+  cluster_tree.Branch("twoD_residual_stdev_estimate",
+                      twoD_residual_stdev_estimate)
+
+  #################
+  ##Fill the tree##
+  #################
+  for label,cluster in clusters_dict.items():
+
+    #3D cluster properties
+    cluster_label[0] = label
+    pixel_size_um[0] = cluster.pixel_size_um
+
+    x_size_um[0] = cluster.x_size_um
+    y_size_um[0] = cluster.y_size_um
+    z_size_um[0] = cluster.z_size_um
+
+    center_x_um[0] = cluster.center_x_um
+    center_y_um[0] = cluster.center_y_um
+    center_z_um[0] = cluster.center_z_um
+
+    length_um[0] = cluster.length_um
+    volume_um3[0] = cluster.volume_um3
+    integral[0] = cluster.integral
+    peak[0] = cluster.peak
+
+    #Clear vectors from previous 3D cluster
+    pix_x_um.clear()
+    pix_y_um.clear()
+    pix_z_um.clear()
+    pix_intensity.clear()
+
+    twoD_length_um.clear()
+    twoD_size_um2.clear()
+    twoD_integral.clear()
+    twoD_peak.clear()
+    twoD_relative_z_um.clear()
+    twoD_residual_stdev_estimate.clear()
+
+    #Fill pixel vectors
+    for x,y,z,intensity_val in zip(cluster.xs_um,
+                                   cluster.ys_um,
+                                   cluster.zs_um,
+                                   cluster.intensities):
+      pix_x_um.push_back(float(x))
+      pix_y_um.push_back(float(y))
+      pix_z_um.push_back(float(z))
+      pix_intensity.push_back(float(intensity_val))
+
+    #Fill constituent 2D cluster vectors
+    for length,size,integral_val,peak_val,z,residual in zip(
+        cluster.twoD_lengths_um,
+        cluster.twoD_sizes_um2,
+        cluster.twoD_integrals,
+        cluster.twoD_peaks,
+        cluster.twoD_relative_zs_um,
+        cluster.twoD_residual_stdev_estimates):
+
+      twoD_length_um.push_back(float(length))
+      twoD_size_um2.push_back(float(size))
+      twoD_integral.push_back(float(integral_val))
+      twoD_peak.push_back(float(peak_val))
+      twoD_relative_z_um.push_back(float(z))
+      twoD_residual_stdev_estimate.push_back(float(residual))
+
+    cluster_tree.Fill()
+
+  ################
+  ##Write output##
+  ################
+  out_file.cd()
+  cluster_tree.Write()
+  out_file.Close()

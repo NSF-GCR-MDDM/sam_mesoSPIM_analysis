@@ -53,6 +53,9 @@ class Frame:
     self.cluster_lengths_um = np.empty((0,),dtype=np.float32)
     self.cluster_sizes_um2 = np.empty((0,),dtype=np.float32)
 
+    self.cluster_x_sizes_um = np.empty((0,),dtype=np.float32)
+    self.cluster_y_sizes_um = np.empty((0,),dtype=np.float32)
+
 GLOBALS_DICT = None
 def init_worker(globals_dict):
   """
@@ -777,11 +780,13 @@ def integrate_clusters(frame):
     background_mask[coords[:,0],coords[:,1]] = False
 
   #Dilate signal regions before estimating the background
+  '''
   if CONFIG["bgnd_mask_dilate_size"]>0:
     signal_mask = ~background_mask
     dilate_size = 2*CONFIG["bgnd_mask_dilate_size"]+1
     signal_mask = ndimage.binary_dilation(signal_mask,structure=np.ones((dilate_size,dilate_size),dtype=bool))
     background_mask = ~signal_mask
+  '''
 
   if GLOBALS_DICT["PLOT_INTEGRALS"]:
     plot_images["masked"] = background_mask
@@ -856,6 +861,8 @@ def calc_cluster_quantities(frame,pixel_size_um=0.92,length_threshold_sigma=2):
   frame.cluster_peaks = np.empty(len(cluster_labels),dtype=np.float32)
   frame.cluster_lengths_um = np.empty(len(cluster_labels),dtype=np.float32)
   frame.cluster_sizes_um2 = np.empty(len(cluster_labels),dtype=np.float32)
+  frame.cluster_x_sizes_um = np.empty(len(cluster_labels),dtype=np.float32)
+  frame.cluster_y_sizes_um = np.empty(len(cluster_labels),dtype=np.float32)
 
   for i,label in enumerate(cluster_labels):
     cluster_mask = (frame.labels==label)
@@ -878,6 +885,14 @@ def calc_cluster_quantities(frame,pixel_size_um=0.92,length_threshold_sigma=2):
 
     #Calculate size after removing pixels below threshold
     frame.cluster_sizes_um2[i] = len(track_coords)*pixel_size_um*pixel_size_um
+
+    #Calculate x and y dims
+    if len(track_coords)>0:
+      frame.cluster_x_sizes_um[i] = (np.ptp(track_coords[:,1]) + 1) * pixel_size_um
+      frame.cluster_y_sizes_um[i] = (np.ptp(track_coords[:,0]) + 1) * pixel_size_um
+    else:
+      frame.cluster_x_sizes_um[i] = 0
+      frame.cluster_y_sizes_um[i] = 0
 
 #TODO update
 def filter_clusters_by_integral_threshold(coords,labels,img,threshold=750):

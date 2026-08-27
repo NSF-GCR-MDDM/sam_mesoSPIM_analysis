@@ -95,6 +95,14 @@ if __name__=="__main__":
                   "PLOT_INTEGRALS":args["plot_integrals_flag"],
                   "INPUT_FILENAME":args["input_filename"]}
 
+  import multiprocessing
+  if "n_cpu" in args:
+    n_cpu = args["n_cpu"]
+    if n_cpu>multiprocessing.cpu_count():
+      n_cpu = multiprocessing.cpu_count()
+  else:
+    n_cpu = multiprocessing.cpu_count()-1
+
   #########################
   ##3. Make output object##
   #########################
@@ -153,7 +161,7 @@ if __name__=="__main__":
 
   #Multi-threaded call
   else:
-    with mp.Pool(initializer=img_utils.init_worker, initargs=(GLOBALS_DICT,)) as pool:
+    with mp.Pool(initializer=img_utils.init_worker, initargs=(GLOBALS_DICT,),processes=n_cpu) as pool:
       nFramesToProcess = len(frames_to_process) if args["stack_frames_flag"] else len(img_xs)
       for iframe,clustersDict in enumerate(tqdm.tqdm(pool.imap(img_utils.find_clusters,frames_to_process),total=nFramesToProcess)):
         if args["stack_frames_flag"]==True:
@@ -200,7 +208,7 @@ if __name__=="__main__":
 
     #Multi-threaded call
     else:
-      with mp.Pool(initializer=img_utils.init_worker,initargs=(GLOBALS_DICT,)) as pool:
+      with mp.Pool(initializer=img_utils.init_worker,initargs=(GLOBALS_DICT,),processes=n_cpu) as pool:
         for resultsDict in tqdm.tqdm(pool.imap(img_utils.integrate_clusters,frames),total=len(frames)):
           frameNum = resultsDict["frameNum"]
           frame_info[frameNum].intensities = resultsDict["intensities"]
