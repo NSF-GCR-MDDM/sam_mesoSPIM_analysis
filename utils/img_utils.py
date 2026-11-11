@@ -191,6 +191,7 @@ def clean_hot_pixels_median_spike(img, nSigma=5, threshold=100):
   int
       Number of identified hot pixels.
   """
+  
   #Apply median filter, subtract from image to calculate residual. Calculate std dev on residual img
   local_med = median_filter(img,size=3)
   residual = img - local_med
@@ -273,7 +274,7 @@ def estimate_background_CMA_1D(frame,halfwidth=30,reject_threshold=4):
   Each row is scanned from left to right. A fixed-length sample buffer is
   initialized from the first `2*halfwidth` pixels. Pixels that deviate from
   the current local median by more than `reject_threshold` standard deviations
-  are excluded from the moving sample and replaced by the current median.
+  are excluded from the moving sample window.
 
   Parameters
   ----------
@@ -309,16 +310,13 @@ def estimate_background_CMA_1D(frame,halfwidth=30,reject_threshold=4):
     #Step through row pixels
     for col in range(frame.shape[1]):
       if abs(frame[row,col]-median) < reject_threshold*sigma:
-        samples[:-1] = samples[1:]
-        samples[-1] = frame[row,col]
-      else:
-        samples[:-1] = samples[1:]
-        samples[-1] = median
+        samples[:-1] = samples[1:] #Shift
+        samples[-1] = frame[row,col] #Replace last element
 
-      #Update moving sample parameters
-      median = np.median(samples)
-      sigma = np.std(samples)
-      mean = np.mean(samples)
+        #Update moving sample parameters
+        median = np.median(samples)
+        sigma = np.std(samples)
+        mean = np.mean(samples)
 
       bgnd[row,col] = mean
 
@@ -700,10 +698,8 @@ def integrate_clusters(frame):
   Integrate previously identified signal pixels and calculate image metadata.
 
   The original image is reloaded and corrected for the dark frame and hot
-  pixels. Previously identified signal regions are masked and the mask is
-  dilated to exclude nearby signal from the background estimate. A Gaussian
-  interpolation of the unmasked pixels is used to estimate and subtract the
-  image background.
+  pixels. A Gaussian   interpolation of the unmasked pixels is used to estimate 
+  and subtract the image background.
 
   The background-subtracted intensity of each pixel in ``frame.coords`` is
   returned. The image baseline is estimated from corrected, unmasked
@@ -779,15 +775,6 @@ def integrate_clusters(frame):
   if len(coords)>0:
     background_mask[coords[:,0],coords[:,1]] = False
 
-  #Dilate signal regions before estimating the background
-  '''
-  if CONFIG["bgnd_mask_dilate_size"]>0:
-    signal_mask = ~background_mask
-    dilate_size = 2*CONFIG["bgnd_mask_dilate_size"]+1
-    signal_mask = ndimage.binary_dilation(signal_mask,structure=np.ones((dilate_size,dilate_size),dtype=bool))
-    background_mask = ~signal_mask
-  '''
-
   if GLOBALS_DICT["PLOT_INTEGRALS"]:
     plot_images["masked"] = background_mask
 
@@ -827,7 +814,7 @@ def integrate_clusters(frame):
   return {"frameNum":frameNum,"intensities":intensities,
           "baseline_estimate":baseline_estimate,"residual_stdev_estimate":residual_stdev_estimate,"n_hot_pixels":n_hot_pixels}
 
-def calc_cluster_quantities(frame,pixel_size_um=0.92,length_threshold_sigma=2):
+def calc_cluster_quantities(frame,length_threshold_sigma=2):
   """
   Calculate 2D quantities for each cluster in a frame.
 
@@ -842,9 +829,6 @@ def calc_cluster_quantities(frame,pixel_size_um=0.92,length_threshold_sigma=2):
   frame : Frame
       Frame object containing cluster coordinates, labels, integrated pixel
       intensities, and the residual image noise estimate.
-  pixel_size_um : float, optional
-      Physical pixel size in micrometers used to convert the maximum pixel
-      separation to track length.
   length_threshold_sigma : float, optional
       Minimum pixel intensity, in units of the residual image standard
       deviation, required for a pixel to be included in the track-length
@@ -856,6 +840,7 @@ def calc_cluster_quantities(frame,pixel_size_um=0.92,length_threshold_sigma=2):
   """
   cluster_labels = np.unique(frame.labels)
 
+  pixel_size_um = frame.pixel_size_um
   frame.cluster_labels = cluster_labels
   frame.cluster_integrals = np.empty(len(cluster_labels),dtype=np.float32)
   frame.cluster_peaks = np.empty(len(cluster_labels),dtype=np.float32)

@@ -1,6 +1,5 @@
 {
     "n_cpu":9,
-    "pixel_size_um":0.92, //Pixel size in um
 
     //Remove hot pixel settings. Requires point to be nSigma*noise higher than surroundings and threshold greater than 8 nearest neighbors
     "hotPixels_nSigma":5,       //Std. Devs. of background estimate
@@ -25,7 +24,7 @@
     "hysteresis_low_sigma": 2.5,
     "hysteresis_high_sigma": 5,
     "hysteresis_min_seed_size": 5,
-    "threshold_mask_dilate_size": 3,
+    "threshold_mask_dilate_size": 3, //Adjust based on qdot PSF measurements
 
     //We mask out signal regions and then interpolate backgrounds inside the masked regions with a gaussian filter
     "bgnd_interpolation_sigma":10

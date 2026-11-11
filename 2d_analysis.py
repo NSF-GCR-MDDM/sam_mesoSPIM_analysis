@@ -96,8 +96,8 @@ if __name__=="__main__":
                   "INPUT_FILENAME":args["input_filename"]}
 
   import multiprocessing
-  if "n_cpu" in args:
-    n_cpu = args["n_cpu"]
+  if "n_cpu" in args["config_args"]:
+    n_cpu = args["config_args"]["n_cpu"]
     if n_cpu>multiprocessing.cpu_count():
       n_cpu = multiprocessing.cpu_count()
   else:
@@ -110,12 +110,13 @@ if __name__=="__main__":
     img_xs = inp_file["image_metadata"]["x"][args["start_frame_num"]:args["end_frame_num"]]
     img_ys = inp_file["image_metadata"]["y"][args["start_frame_num"]:args["end_frame_num"]]
     img_zs = inp_file["image_metadata"]["z"][args["start_frame_num"]:args["end_frame_num"]]
+    pixel_sizes_um = inp_file["image_metadata"]["pixelsize_x"][args["start_frame_num"]:args["end_frame_num"]]
     img_frameNum = np.arange(args["start_frame_num"],args["end_frame_num"])
     nRows,nCols = inp_file["data"].shape[1:]
 
   frame_info = {}
   for i, frameNum in enumerate(img_frameNum):
-    frame_info[frameNum] = img_utils.Frame(frameNum,img_xs[i],img_ys[i],img_zs[i],nRows,nCols,args["config_args"]["pixel_size_um"])
+    frame_info[frameNum] = img_utils.Frame(frameNum,img_xs[i],img_ys[i],img_zs[i],nRows,nCols,pixel_sizes_um[i])
 
   ##################################################################
   ##4. Generate a list of arguments to pass to our cluster finder.##
@@ -222,7 +223,7 @@ if __name__=="__main__":
   #Integral, track length, peak brightness
   if not GLOBALS_DICT["METADATA_ONLY"]:
     for frame in frame_info.values():
-      img_utils.calc_cluster_quantities(frame,args["config_args"]["pixel_size_um"])
+      img_utils.calc_cluster_quantities(frame)
 
   ####################
   ##9. Write to file##

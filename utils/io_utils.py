@@ -265,7 +265,8 @@ def write_to_h5(out_filename,frame_info):
     img_xs.append(frame.img_x)
     img_ys.append(frame.img_y)
     img_zs.append(frame.img_z)
-    img_zs.append(frame.pixel_size_um)
+    img_nRows.append(frame.nRows)
+    img_nCols.append(frame.nCols)
     img_nHotPixels.append(frame.n_hot_pixels)
     img_baselines.append(frame.baseline_estimate)
     img_baseline_devs.append(frame.residual_stdev_estimate)
@@ -313,6 +314,8 @@ def write_to_h5(out_filename,frame_info):
     cluster_peaks = np.empty((0,),dtype=np.float32)
     cluster_lengths_um = np.empty((0,),dtype=np.float32)
     cluster_sizes_um2 = np.empty((0,),dtype=np.float32)
+    cluster_x_sizes_um = np.empty((0,),dtype=np.float32)
+    cluster_y_sizes_um = np.empty((0,),dtype=np.float32)
 
   #################
   ##Write datasets##
@@ -441,7 +444,7 @@ def write_to_root(out_filename,frame_info):
   image_tree.Branch("img_z",image_z,"img_z/D")
   image_tree.Branch("img_nRows",image_nRows,"img_nRows/I")
   image_tree.Branch("img_nCols",image_nCols,"img_nCols/I")
-  image_tree.Branch("img_pixel_size_um",image_pixel_size_um,"image_pixel_size_um/F")
+  image_tree.Branch("img_pixel_size_um",image_pixel_size_um,"img_pixel_size_um/F")
   image_tree.Branch("nHotPixels",img_nHotPixels,"nHotPixels/I")
   image_tree.Branch("baseline",img_baseline,"baseline/F")
   image_tree.Branch("baseline_dev",img_baseline_dev,"baseline_dev/F")
