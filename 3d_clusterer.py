@@ -6,11 +6,11 @@ from utils import io_utils, img_utils, cluster_3d_utils
 #################
 if not len(sys.argv)==3:
   print("Error! Usage is \n\tpython 3d_clusterer.py <inpFile> <outFile>")
-  print("Where input and output files are .root or .h5 files.\nExiting!")
+  print("Where input file is .root and output file is .root or .h5.\nExiting!")
   sys.exit(1)
 
-if not sys.argv[1].endswith((".root",".h5")):
-  print("Error! Input file must end in .root or .h5!\nExiting!")
+if not sys.argv[1].endswith((".root")):
+  print("Error! Input file must end in .root!\nExiting!")
   sys.exit(1)
 inp_filename = sys.argv[1]
 

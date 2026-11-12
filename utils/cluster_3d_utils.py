@@ -6,10 +6,11 @@ class Cluster3D:
   def __init__(self,label):
     self.label = label
 
-    self.xs_um = np.empty((0,),dtype=np.float32)
-    self.ys_um = np.empty((0,),dtype=np.float32)
-    self.zs_um = np.empty((0,),dtype=np.float32)
-    self.intensities = np.empty((0,),dtype=np.float32)
+    self.xs_um = []
+    self.ys_um = []
+    self.zs_um = []
+    self.intensities = []
+    self.pix_frameNums = []
 
     self.pixel_size_um = None
 
@@ -87,10 +88,11 @@ def get_3d_clusters(twoD_cluster_dict,stack_frame_nums):
           #Merge older clusters
           for key in unique_labels[1:]:
             old_cluster = clusters_dict[key]
-            clusters_dict[cluster_id].xs_um = np.concatenate((clusters_dict[cluster_id].xs_um,old_cluster.xs_um))
-            clusters_dict[cluster_id].ys_um = np.concatenate((clusters_dict[cluster_id].ys_um,old_cluster.ys_um))
-            clusters_dict[cluster_id].zs_um = np.concatenate((clusters_dict[cluster_id].zs_um,old_cluster.zs_um))
-            clusters_dict[cluster_id].intensities = np.concatenate((clusters_dict[cluster_id].intensities,old_cluster.intensities))
+            clusters_dict[cluster_id].xs_um.extend(old_cluster.xs_um)
+            clusters_dict[cluster_id].ys_um.extend(old_cluster.ys_um)
+            clusters_dict[cluster_id].zs_um.extend(old_cluster.zs_um)
+            clusters_dict[cluster_id].intensities.extend(old_cluster.intensities)
+            clusters_dict[cluster_id].pix_frameNums.extend(old_cluster.pix_frameNums)
 
             # Merge constituent 2D information
             clusters_dict[cluster_id].twoD_lengths_um.extend(old_cluster.twoD_lengths_um)
@@ -108,10 +110,11 @@ def get_3d_clusters(twoD_cluster_dict,stack_frame_nums):
             clusters_dict.pop(key,"None")
 
         #Add new cluster - 3D
-        clusters_dict[cluster_id].xs_um = np.concatenate((clusters_dict[cluster_id].xs_um,xs_um))
-        clusters_dict[cluster_id].ys_um = np.concatenate((clusters_dict[cluster_id].ys_um,ys_um))
-        clusters_dict[cluster_id].zs_um = np.concatenate((clusters_dict[cluster_id].zs_um,zs_um))
-        clusters_dict[cluster_id].intensities = np.concatenate((clusters_dict[cluster_id].intensities,cluster_intensities))
+        clusters_dict[cluster_id].xs_um.append(xs_um)
+        clusters_dict[cluster_id].ys_um.append(ys_um)
+        clusters_dict[cluster_id].zs_um.append(zs_um)
+        clusters_dict[cluster_id].intensities.append(cluster_intensities)
+        clusters_dict[cluster_id].pix_frameNums.append(np.full(len(cluster_coords),frame.frameNum,dtype=int))
 
         #Add new cluster - 2D
         clusters_dict[cluster_id].twoD_lengths_um.append(frame.cluster_lengths_um[i])
@@ -125,6 +128,14 @@ def get_3d_clusters(twoD_cluster_dict,stack_frame_nums):
         current_img[rows,cols] = cluster_id
 
       prev_img = current_img
+  
+  #Flatten the per-slice arrays of each cluster
+  for cluster in clusters_dict.values():
+    cluster.xs_um = np.concatenate(cluster.xs_um)
+    cluster.ys_um = np.concatenate(cluster.ys_um)
+    cluster.zs_um = np.concatenate(cluster.zs_um)
+    cluster.intensities = np.concatenate(cluster.intensities)
+    cluster.pix_frameNums = np.concatenate(cluster.pix_frameNums)
 
   return clusters_dict
 
@@ -153,7 +164,7 @@ def calc_cluster_properties(cluster,reject_threshold_sigma=1):
   #Calculate track length
   if len(coords)>1:
     if len(coords)>4:
-      hull = ConvexHull(coords)
+      hull = ConvexHull(coords,qhull_options="QJ")
       hull_coords = coords[hull.vertices]
     else:
       hull_coords = coords
@@ -163,9 +174,7 @@ def calc_cluster_properties(cluster,reject_threshold_sigma=1):
     cluster.length_um = 0
 
   #Calculate track volume
-  unique_zs = np.unique(cluster.twoD_relative_zs_um)
-  delta_zs = unique_zs[1:] - unique_zs[:-1]
-  z_step_um = np.average(delta_zs)
+  z_step_um = cluster.z_step_um
   cluster.volume_um3 = len(coords)*cluster.pixel_size_um**2 * z_step_um
 
   #Calculate track peak
@@ -190,9 +199,9 @@ def calc_cluster_properties(cluster,reject_threshold_sigma=1):
     cluster.y_size_um = np.ptp(coords[:,1]) + cluster.pixel_size_um
     cluster.z_size_um = np.ptp(coords[:,2]) + z_step_um
   else:
-    cluster.center_x_um = None
-    cluster.center_y_um = None
-    cluster.center_z_um = None
+    cluster.center_x_um = np.nan
+    cluster.center_y_um = np.nan
+    cluster.center_z_um = np.nan
 
     cluster.x_size_um = 0
     cluster.y_size_um = 0
