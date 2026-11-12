@@ -657,6 +657,12 @@ def find_clusters(img):
   #If we are only calculating baseline/dev, we can return
   if GLOBALS_DICT["METADATA_ONLY"]:
     return {"coords":np.empty((0,2), dtype=int),"labels":np.empty((0,), dtype=int),"baseline_estimate":baseline_estimate,"residual_stdev_estimate":residual_stdev_estimate,"n_hot_pixels":n_hot_pixels,}
+
+  #Normalize residual by local noise so thresholds are in local sigma. Shot noise scales as sqrt(bgnd)
+  bgnd_level = bgnd if GLOBALS_DICT["DARK_FRAME"] is not None else bgnd - CONFIG["camera_offset_adc"]
+  noise_map = np.sqrt(np.clip(bgnd_level,1,None))
+  noise_map *= residual_stdev_estimate/np.median(noise_map)
+  img /= noise_map
   
   ######################################
   ##5. Threshold to find signal pixels##

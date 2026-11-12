@@ -1,5 +1,6 @@
 {
-    "n_cpu":9,
+    "n_cpu":4,
+    "camera_offset_adc": 200, //Only used if no dark frame is present
 
     //Remove hot pixel settings. Requires point to be nSigma*noise higher than surroundings and threshold greater than 8 nearest neighbors
     "hotPixels_nSigma":5,       //Std. Devs. of background estimate
@@ -20,9 +21,9 @@
     //Current approach is to use hysteresis thresholding for finding signal regions. Using baseline dev estimate, 
     //calculates a threshold for finding seed pixels. Requires a certain number of pixels to be above this 
     //threshold. Then includes connected pixels above lower threshold
-    "hysteresis_pre_blur_sigma": 1,
-    "hysteresis_low_sigma": 2.5,
-    "hysteresis_high_sigma": 5,
+    "hysteresis_pre_blur_sigma": 4,
+    "hysteresis_low_sigma": 1.25,
+    "hysteresis_high_sigma": 4,
     "hysteresis_min_seed_size": 5,
     "threshold_mask_dilate_size": 3, //Adjust based on qdot PSF measurements
 

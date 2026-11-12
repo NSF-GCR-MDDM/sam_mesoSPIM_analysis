@@ -267,6 +267,7 @@ def write_to_h5(out_filename,frame_info):
     img_zs.append(frame.img_z)
     img_nRows.append(frame.nRows)
     img_nCols.append(frame.nCols)
+    img_pixel_size_um.append(frame.pixel_size_um)
     img_nHotPixels.append(frame.n_hot_pixels)
     img_baselines.append(frame.baseline_estimate)
     img_baseline_devs.append(frame.residual_stdev_estimate)
@@ -504,8 +505,8 @@ def write_to_root(out_filename,frame_info):
   ##Write output##
   ################
   out_file.cd()
-  cluster_tree.Write()
-  image_tree.Write()
+  cluster_tree.Write("",ROOT.TObject.kOverwrite)
+  image_tree.Write("",ROOT.TObject.kOverwrite)
   out_file.Close()
 
 def load_cluster_file(inp_filename):
