@@ -1,0 +1,14 @@
+numpy
+scipy
+h5py
+astropy
+ccdproc
+photutils
+scikit-image>=0.26
+scikit-learn
+numba
+uproot
+tqdm
+matplotlib
+pyvista
+#ROOT (PyROOT) is also needed for .root output, install via conda or a system ROOT build, not pip

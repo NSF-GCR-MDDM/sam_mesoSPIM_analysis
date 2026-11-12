@@ -12,7 +12,8 @@ class Cluster3D:
     self.intensities = []
     self.pix_frameNums = []
 
-    self.pixel_size_um = None
+    self.pixel_size_um = None    
+    self.z_step_um = None
 
     #Calculated properties
     self.x_size_um = None
@@ -42,6 +43,10 @@ def get_3d_clusters(twoD_cluster_dict,stack_frame_nums):
 
   #Step through Z-stacks
   for frame_nums in stack_frame_nums.values():
+    #z step of this stack, from the spacing of its frames
+    stack_zs = np.array([twoD_cluster_dict[frame_num].img_z for frame_num in frame_nums])
+    stack_z_step_um = np.median(np.diff(stack_zs)) if len(stack_zs)>1 else 0
+
     #Step through frames in each z-stack
     for iframe,frame_num in enumerate(frame_nums):
       frame = twoD_cluster_dict[frame_num]
@@ -73,7 +78,8 @@ def get_3d_clusters(twoD_cluster_dict,stack_frame_nums):
         if len(unique_labels)==0:
           cluster_id = next_global_cluster_id
           clusters_dict[cluster_id] = Cluster3D(cluster_id)
-          clusters_dict[cluster_id].pixel_size_um = frame.pixel_size_um
+          clusters_dict[cluster_id].pixel_size_um = frame.pixel_size_um          
+          clusters_dict[cluster_id].z_step_um = stack_z_step_um
 
           next_global_cluster_id+=1
   
