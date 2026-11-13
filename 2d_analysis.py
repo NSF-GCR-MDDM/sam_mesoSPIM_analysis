@@ -217,15 +217,8 @@ if __name__=="__main__":
           frame_info[frameNum].residual_stdev_estimate = resultsDict["residual_stdev_estimate"]
           frame_info[frameNum].n_hot_pixels = resultsDict["n_hot_pixels"]
 
-  ######################################
-  ##8. Calculate 2D cluster quantities##
-  ######################################
-  #Integral, track length, peak brightness
-  if not GLOBALS_DICT["METADATA_ONLY"]:
-    for frame in frame_info.values():
-      img_utils.calc_cluster_quantities(frame)
 
   ####################
-  ##9. Write to file##
+  ##8. Write to file##
   ####################
   io_utils.write_to_file(args["output_filename"],frame_info)
