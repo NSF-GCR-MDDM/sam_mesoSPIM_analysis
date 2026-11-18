@@ -563,6 +563,86 @@ def filter_single_frame_clusters(cluster_info,nRows,nCols):
   print(f"Removed {nRemoved} clusters without events in neighboring frames")
   return cluster_info
 
+def bridge_neighboring_clusters(cluster_info,nRows,nCols,max_distance_px):
+  #Get unique stacks i.e. lists of frames with same img_x, img_y
+  frame_stacks = get_unique_stack_frame_nums(cluster_info).values()
+
+  print("Bridging neighboring clusters")
+
+  #Save original coords so bridges added in one frame don't feed into the next
+  original_coords = {frameNum:frame.coords.copy() for frameNum,frame in cluster_info.items()}
+
+  #Growing each blob by half the bridge distance makes blobs within the bridge distance touch
+  grow_radius = max_distance_px/2.
+
+  #Track how many groups are bridged
+  nBridged=0
+
+  for stack in frame_stacks:
+    #Sort stack by Z
+    stack.sort(key=lambda frameNum: cluster_info[frameNum].img_z)
+
+    #Step through frameNum
+    for iframe,frameNum in enumerate(stack):
+      coords = cluster_info[frameNum].coords
+      labels = cluster_info[frameNum].labels
+
+      if len(coords)==0:
+        continue
+
+      #Project original clusters from this frame and its neighbors onto one image
+      stackedFrame = np.zeros((nRows,nCols),dtype=bool)
+      for jframe in range(max(0,iframe-1),min(len(stack),iframe+2)):
+        stackedCoords = original_coords[stack[jframe]]
+        stackedFrame[stackedCoords[:,0],stackedCoords[:,1]] = True
+
+      #Grow blobs by half the bridge distance. Blobs that now touch form a group
+      grown_mask = ndimage.distance_transform_edt(~stackedFrame) <= grow_radius
+      group_map,__ = ndimage.label(grown_mask,structure=np.ones((3,3),dtype=bool))
+      group_slices = ndimage.find_objects(group_map)
+
+      #Holds added hull pixels and the label of the group each has been bridged under
+      new_coords = [coords]
+      new_labels = [labels.copy()]
+      bridged_groups = {}
+
+      #Step through clusters
+      for label in np.unique(labels):
+        cluster_mask = (labels==label)
+        first_pix = coords[cluster_mask][0]
+        group = group_map[first_pix[0],first_pix[1]]
+
+        #Group already bridged by an earlier cluster in this frame. Merge this cluster into it
+        if group in bridged_groups:
+          new_labels[0][cluster_mask] = bridged_groups[group]
+          continue
+
+        #Crop to the group's bounding box, get the group's original (un-grown) pixels
+        group_slice = group_slices[group-1]
+        group_pix = stackedFrame[group_slice] & (group_map[group_slice]==group)
+
+        #Fill the gap between blobs with the convex hull of the group's pixels
+        hull = morphology.convex_hull_image(group_pix)
+        hull_coords = np.argwhere(hull) + np.array([group_slice[0].start,group_slice[1].start])
+
+        new_coords.append(hull_coords)
+        new_labels.append(np.full(len(hull_coords),label,dtype=labels.dtype))
+        bridged_groups[group] = label
+        nBridged+=1
+
+      #Combine, removing duplicate pixels. Original pixels come first so they keep their label if duplicated
+      all_coords = np.concatenate(new_coords)
+      all_labels = np.concatenate(new_labels)
+      __,unique_idx = np.unique(all_coords,axis=0,return_index=True)
+      unique_idx = np.sort(unique_idx)
+
+      cluster_info[frameNum].coords = all_coords[unique_idx]
+      cluster_info[frameNum].labels = all_labels[unique_idx]
+
+  print(f"Bridged {nBridged} groups of clusters within {max_distance_px} pixels in neighboring frames")
+  return cluster_info
+
+
 def find_clusters(img):
   """
   Find and label candidate signal clusters in a 2D image.
@@ -673,10 +753,11 @@ def find_clusters(img):
   #Compute hysteresis threshold mask
   blurred_noise = mad_std(img, ignore_nan=True) #Different from residual_stdev_estimate since we did a gaussian blur first
   threshold_mask = compute_threshold_mask(img,CONFIG["hysteresis_low_sigma"]*blurred_noise,CONFIG["hysteresis_high_sigma"]*blurred_noise,CONFIG["hysteresis_min_seed_size"])
-  
+
+  #Removed this since our pre-blur thresholding does pretty well
   #Dilate threshold mask
-  if CONFIG["threshold_mask_dilate_size"]>0:
-    threshold_mask = ndimage.binary_dilation(threshold_mask,structure=np.ones((2*CONFIG["threshold_mask_dilate_size"]+1,2*CONFIG["threshold_mask_dilate_size"]+1),dtype=bool))
+  #if CONFIG["threshold_mask_dilate_size"]>0:
+  #  threshold_mask = ndimage.binary_dilation(threshold_mask,structure=np.ones((2*CONFIG["threshold_mask_dilate_size"]+1,2*CONFIG["threshold_mask_dilate_size"]+1),dtype=bool))
 
   #Store blurred and threshold mask if plotting
   if GLOBALS_DICT["PLOT_CLUSTERS"]:
@@ -780,6 +861,13 @@ def integrate_clusters(frame):
 
   if len(coords)>0:
     background_mask[coords[:,0],coords[:,1]] = False
+
+  #Dilate the masked signal regions, so faint signal just outside the stored pixels is not used in the background estimate
+  if CONFIG["bgnd_mask_dilate_size"]>0:
+    signal_mask = ~background_mask
+    signal_mask = ndimage.binary_dilation(signal_mask,structure=np.ones((2*CONFIG["bgnd_mask_dilate_size"]+1,2*CONFIG["bgnd_mask_dilate_size"]+1),dtype=bool))
+    background_mask = ~signal_mask
+
 
   if GLOBALS_DICT["PLOT_INTEGRALS"]:
     plot_images["masked"] = background_mask

@@ -211,9 +211,13 @@ def write_to_file(out_filename,results):
 
 def write_to_root(out_filename,pixels,images):
   with up.recreate(out_filename) as out_file:
-    out_file["clusters"] = pixels
-    out_file["images"] = images
-
+    for tree_name,table in [("clusters",pixels),("images",images)]:
+      branch_types = {}
+      for name in table:
+        branch_types[name] = table[name].dtype
+      tree = out_file.mktree(tree_name,branch_types)
+      tree.extend(table)
+      
 ##############################
 ##LOAD 2D CLUSTERS FROM FILE##
 ##############################

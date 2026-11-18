@@ -188,8 +188,15 @@ if __name__=="__main__":
   if not args["stack_frames_flag"] and not args["metadata_only_flag"] and not args["disable_neighbor_filtering"]:
     frame_info = img_utils.filter_single_frame_clusters(frame_info,nRows,nCols)
 
+  ##############################################################
+  ##7. Merge nearby clusters in neighboring frames into hulls##
+  ##############################################################
+  #Ignored if we found clusters on stacked images, or if bridge_max_distance_px is 0. Must run after the neighbor filter.
+  if not args["stack_frames_flag"] and not args["metadata_only_flag"] and GLOBALS_DICT["CONFIG"]["bridge_max_distance_px"]>0:
+    frame_info = img_utils.bridge_neighboring_clusters(frame_info,nRows,nCols,max_distance_px=GLOBALS_DICT["CONFIG"]["bridge_max_distance_px"])
+    
   #########################
-  ##7. Integrate clusters##
+  ##8. Integrate clusters##
   #########################
   if not GLOBALS_DICT["METADATA_ONLY"]:
     print("Integrating clusters")
@@ -219,6 +226,6 @@ if __name__=="__main__":
 
 
   ####################
-  ##8. Write to file##
+  ##9. Write to file##
   ####################
   io_utils.write_to_file(args["output_filename"],frame_info)
