@@ -196,8 +196,14 @@ if __name__=="__main__":
   #Ignored if we found clusters on stacked images. Must run after the neighbor filter.
   #bridge_max_distance_px of 0 hulls each cluster individually
   if not args["metadata_only_flag"]:
-    frame_info = img_utils.bridge_clusters(frame_info,GLOBALS_DICT["CONFIG"]["bridge_max_distance_px"])
-
+    print("Bridging clusters")
+    frames = list(frame_info.values())
+    with mp.Pool(initializer=img_utils.init_worker,initargs=(GLOBALS_DICT,),processes=n_cpu) as pool:
+      for resultsDict in tqdm.tqdm(pool.imap(img_utils.bridge_clusters,frames),total=len(frames)):
+        frameNum = resultsDict["frameNum"]
+        frame_info[frameNum].coords = resultsDict["coords"]
+        frame_info[frameNum].labels = resultsDict["labels"]
+        
   #################
   ##9. Z-dilation##
   #################

@@ -1,5 +1,5 @@
 import numpy as np
-
+import tqdm
 def get_3d_clusters(pixels,image_info,stack_lists):
   next_global_cluster_id = 1
   merged_into = {} #If we need to re-label 3D clusters, this keeps a map of that
@@ -14,7 +14,7 @@ def get_3d_clusters(pixels,image_info,stack_lists):
   for frame_nums in stack_lists.values():
 
     #Step through the frames in this stack
-    for iframe,frame_num in enumerate(frame_nums):
+    for iframe,frame_num in enumerate(tqdm.tqdm(frame_nums,desc="3D clustering")):
       if iframe==0:
         prev_img = np.zeros(frame_shapes[frame_num],dtype=int)
       current_img = np.zeros_like(prev_img)
@@ -26,11 +26,17 @@ def get_3d_clusters(pixels,image_info,stack_lists):
       frame_rows = pixels["pix_y"][start:end]
       frame_cols = pixels["pix_x"][start:end]
 
+      #Sort this frame's pixels by 2D label, so each cluster's pixels are one block
+      order = np.argsort(frame_labels,kind="stable")
+      frame_labels = frame_labels[order]
+      frame_rows = frame_rows[order]
+      frame_cols = frame_cols[order]
+      cluster_labels,cluster_starts,cluster_nPixels = np.unique(frame_labels,return_index=True,return_counts=True)
+
       #Step through clusters
-      for label in np.unique(frame_labels):
-        cluster_mask = (frame_labels==label)
-        rows = frame_rows[cluster_mask]
-        cols = frame_cols[cluster_mask]
+      for label,cluster_start,cluster_nPix in zip(cluster_labels,cluster_starts,cluster_nPixels):
+        rows = frame_rows[cluster_start:cluster_start+cluster_nPix]
+        cols = frame_cols[cluster_start:cluster_start+cluster_nPix]
 
         #See if there are any overlaps
         overlaps = prev_img[rows,cols]

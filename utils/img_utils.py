@@ -11,6 +11,7 @@ from photutils.background import Background2D
 import h5py
 from numba import njit
 from utils import plotting_utils
+import tqdm
 
 class Frame:
   """
@@ -384,46 +385,27 @@ def get_clustered_connected_pixels(threshold_mask):
   return coords,labels
 
 def interpolate_backgrounds_gaussian(img,bgnd_mask,sigma=40):
-  """
-  Estimate the image background using masked Gaussian interpolation.
-
-  We apply a gaussian filter to the background pixels. This spreads some of their
-  intensities into masked regions. We reweight those intensities by a gaussian blur
-  to the mask itself, yielding the expected intensity fraction in the hole. We re-
-  weight to get the actual background in the hole.
-
-  Parameters
-  ----------
-  img : numpy.ndarray
-      Input 2D image.
-  bgnd_mask : numpy.ndarray
-      Boolean mask where True identifies pixels available for background
-      estimation and False identifies masked signal pixels.
-  sigma : float, optional
-      Gaussian smoothing sigma used for interpolation.
-
-  Returns
-  -------
-  numpy.ndarray
-      Interpolated background estimate over the full image.
-  """
   smoothed_frame = img.copy()
   smoothed_frame[~bgnd_mask] = 0
 
   blurred_vals = ndimage.gaussian_filter(smoothed_frame,sigma=sigma,truncate=6)
   blurred_weights = ndimage.gaussian_filter(bgnd_mask.astype(np.float32),sigma=sigma,truncate=6)
 
-  if np.any(~bgnd_mask):
-    min_weight = np.min(blurred_weights[~bgnd_mask])
-    if min_weight < 1e-3:
-      print(f"WARNING: Poorly constrained background interpolation in large masked region, can try to increase 'bgnd_interpolation_sigma' up from {sigma}")
-      
   interp_estimate = np.divide(blurred_vals,blurred_weights,out=np.zeros_like(blurred_vals),where=blurred_weights>0)
+
+  #Masked regions much larger than sigma have no nearby background to interpolate from.
+  #Use a very coarse median-filtered background there, with masked pixels set to the median background so signal can't bias it
+  poorly_constrained = blurred_weights < 1e-3
+  if np.any(poorly_constrained):
+    filled = np.where(bgnd_mask,img,np.median(img[bgnd_mask]))
+    coarse_bgnd = estimate_background_median(filled,median_filter_kernel=33,gaussian_filter_sigma=2,downsample=16)
+    interp_estimate[poorly_constrained] = coarse_bgnd[poorly_constrained]
 
   return interp_estimate
 
-def filter_single_frame_clusters(cluster_info,frame_stack_dict,nRows,nCols):
 
+def filter_single_frame_clusters(cluster_info,frame_stack_dict,nRows,nCols):
+  print("Filtering clusters that don't appear in a neighboring frame to reduce noise")
   #Track how many clusters are removed
   nRemoved=0
 
@@ -463,21 +445,13 @@ def filter_single_frame_clusters(cluster_info,frame_stack_dict,nRows,nCols):
       coords = cluster_info[frameNum].coords
       labels = cluster_info[frameNum].labels
 
-      #Stores the clusters we keep because they have a neighboring pix
-      keep_mask = np.zeros(len(labels),dtype=bool)
+      #Which pixels of this frame overlap a neighboring frame
+      pixel_overlaps = overlapFrame[coords[:,0],coords[:,1]]
 
-      #Step through clusters
-      unique_labels = np.unique(labels)
-      for label in unique_labels:
-        #Get the coords belonging to this label
-        cluster_mask = (labels==label)
-        cluster_coords = coords[cluster_mask]
-
-        #Keep the entire cluster if any of its pixels overlap a neighboring frame
-        if np.any(overlapFrame[cluster_coords[:,0],cluster_coords[:,1]]):
-          keep_mask[cluster_mask] = True
-        else:
-          nRemoved+=1
+      #Keep every pixel of any cluster with at least one overlapping pixel
+      overlapping_labels = np.unique(labels[pixel_overlaps])
+      keep_mask = np.isin(labels,overlapping_labels)
+      nRemoved += len(np.unique(labels))-len(overlapping_labels)
 
       #Remove labels and coords for clusters with no neighboring-frame overlap
       cluster_info[frameNum].coords = coords[keep_mask]
@@ -487,43 +461,42 @@ def filter_single_frame_clusters(cluster_info,frame_stack_dict,nRows,nCols):
   return cluster_info
 
 
-def bridge_clusters(frame_info,max_distance_px):
-  print("Bridging clusters")
+def bridge_clusters(frame):
+  CONFIG = GLOBALS_DICT["CONFIG"]
+
+  #Nothing to bridge in an empty frame
+  if len(frame.coords)==0:
+    return {"frameNum":frame.frameNum,"coords":frame.coords,"labels":frame.labels}
 
   #Growing clusters by half the bridge distance makes clusters within the bridge distance touch
-  grow_radius = max_distance_px/2.
+  grow_radius = CONFIG["bridge_max_distance_px"]/2.
 
-  for frame in frame_info.values():
-    #Nothing to bridge in an empty frame
-    if len(frame.coords)==0:
-      continue
+  #Draw this frame's cluster pixels into a mask
+  cluster_mask = np.zeros((frame.nRows,frame.nCols),dtype=bool)
+  cluster_mask[frame.coords[:,0],frame.coords[:,1]] = True
 
-    #Draw this frame's cluster pixels into a mask
-    cluster_mask = np.zeros((frame.nRows,frame.nCols),dtype=bool)
-    cluster_mask[frame.coords[:,0],frame.coords[:,1]] = True
+  #Dilate the signal by half the bridge distance. Clusters closer than the bridge distance now touch
+  #distance_transform_edt calculates the distance of each pixel to the nearest 0 in the array, so
+  #this returns a map of all pixels within grow_radius of a signal pixel
+  grown_mask = ndimage.distance_transform_edt(~cluster_mask) <= grow_radius
 
-    #Dilate the signal by half the bridge distance. Clusters closer than the bridge distance now touch
-    #distance_transform_edt calculates the distance of each pixel to the nearest 0 in the array, so
-    #this returns a map of all pixels within grow_radius of a signal pixel
-    grown_mask = ndimage.distance_transform_edt(~cluster_mask) <= grow_radius
+  #Now we re-label the connected components using the grown_mask
+  region_map,__ = ndimage.label(grown_mask,structure=np.ones((3,3),dtype=bool))
 
-    #Now we re-label the connected components using the grown_mask
-    region_map,__ = ndimage.label(grown_mask,structure=np.ones((3,3),dtype=bool))
+  #Go back and assign (undilated) signal pixels based on our new labels.
+  signal_regions = region_map*cluster_mask
 
-    #Go back and assign (undilated) signal pixels based on our new labels.
-    signal_regions = region_map*cluster_mask
+  #One convex hull per region, around all its signal pixels together. This fills the gap between clusters in the same region
+  hull_mask = np.zeros((frame.nRows,frame.nCols),dtype=bool)
+  #One entry per cluster label in signal_regions (background 0 is skipped automatically)
+  for cluster in measure.regionprops(signal_regions):
+    #cluster.slice is the box around the cluster, cluster.image_convex is its hull inside that box
+    hull_mask[cluster.slice] = hull_mask[cluster.slice] | cluster.image_convex
 
-    #One convex hull per region, around all its signal pixels together. This fills the gap between clusters in the same region
-    hull_mask = np.zeros((frame.nRows,frame.nCols),dtype=bool)
-    #One entry per cluster label in signal_regions (background 0 is skipped automatically)
-    for cluster in measure.regionprops(signal_regions):
-      #cluster.slice is the box around the cluster, cluster.image_convex is its hull inside that box
-      hull_mask[cluster.slice] = hull_mask[cluster.slice] | cluster.image_convex
+  #Relabel. Overlapping or touching hulls become one cluster
+  coords,labels = get_clustered_connected_pixels(hull_mask)
 
-    #Relabel. Overlapping or touching hulls become one cluster
-    frame.coords,frame.labels = get_clustered_connected_pixels(hull_mask)
-
-  return frame_info
+  return {"frameNum":frame.frameNum,"coords":coords,"labels":labels}
 
 def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilation_distance_um):
   print("Dilating clusters in z")
@@ -536,11 +509,12 @@ def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilati
 
   #Loop over stacks
   for stack in frame_stack_dict.values():
+    print("On next stack")
     #z of each frame in this stack, sorted since the stack is sorted
     stack_zs = np.array([frame_info[frameNum].img_z for frameNum in stack])
 
     #Loop over frames in the stack
-    for iframe,frameNum in enumerate(stack):
+    for iframe,frameNum in enumerate(tqdm.tqdm(stack)):
       frame = frame_info[frameNum]
 
       #Find the frames in this frame's dilation window, including this frame. The stack is sorted by z, so the window is a slice of it
