@@ -24,5 +24,6 @@ with h5py.File(inpFilename,"r") as inp_file:
     frame_info[frameNum] = img_utils.Frame(frameNum,img_xs[frameNum],img_ys[frameNum],img_zs[frameNum],data.shape[1],data.shape[2],pixel_size_um[frameNum])
     frame_info[frameNum].baseline_estimate = np.median(img)
     frame_info[frameNum].residual_stdev_estimate = mad_std(img,ignore_nan=True)
-
-  io_utils.write_to_file(outFilename,frame_info)
+    
+  pixels,images = io_utils.build_output_columns(frame_info)
+  io_utils.write_to_file(outFilename,pixels,images)

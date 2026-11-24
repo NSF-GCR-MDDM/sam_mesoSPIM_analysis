@@ -6,6 +6,14 @@ import json
 import uproot as up
 from utils import img_utils
 
+def load_config(config_filename):
+  with open(config_filename, "r") as f:
+    lines = f.readlines()
+    lines = [line.split("//", 1)[0] for line in lines]  #drop comments
+    text = "".join(lines)
+    config = json.loads(text)
+  return config
+
 def parse_args():
   """
   Parse and validate command-line arguments for the mesoSPIM analysis pipeline.
@@ -99,11 +107,26 @@ def parse_args():
     endFrame = startFrame
 
   #Load config file
-  with open(args.config, "r") as f:
-    lines = f.readlines()
-    lines = [line.split("//", 1)[0] for line in lines]  #drop comments
-    text = "".join(lines)
-    config = json.loads(text)
+  config = load_config(args.config)
+
+  #Check if z cluster setting is valid
+  if "z_dilation_setting" in config:
+    if not config["z_dilation_setting"] in ["neighbor","distance", "off"]:
+      print(f"Invalid z_dilation_setting in config! Choices are 'neighbor,' 'distance,' or 'off'. You put {config['z_dilation_setting']}")
+      sys.exit(1)
+  else:
+    print("No z_dilation_setting provided in config! Choices are 'neighbor' or 'distance' or 'off'")
+    sys.exit(1)
+
+  #Distance is only needed in distance mode
+  if config["z_dilation_setting"]=="distance":
+    if not "z_dilation_distance_um" in config:
+      print("No z_dilation_distance_um provided in config! Required when z_dilation_setting is 'distance'")
+      sys.exit(1)
+    if config["z_dilation_distance_um"] < 0:
+      print("z_dilation_distance_um must be greater than 0")
+      sys.exit(1)
+
 
   #Check if background estimate type is valid
   if "bgnd_estimate_type" in config:
@@ -153,15 +176,11 @@ def parse_args():
           "disable_neighbor_filtering":disable_neighbor_filtering
           }
 
-#############################
-##WRITE 2D CLUSTERS TO FILE##
-#############################
-def write_to_file(out_filename,results):
+def build_output_columns(frame_info):
   pix_dtypes = {"pix_label2D":np.int32,
+                "pix_label3D":np.int32,
                 "pix_x":np.uint16,
                 "pix_y":np.uint16,
-                "pix_x_um":np.float32,
-                "pix_y_um":np.float32,
                 "pix_z_um":np.float32,
                 "pix_intensity":np.float32,
                 "pix_frameNum":np.int32}
@@ -169,7 +188,7 @@ def write_to_file(out_filename,results):
   #Start each column with an empty array so concatenating works with no clusters
   pix_columns = {name:[np.empty((0,),dtype=dtype)] for name,dtype in pix_dtypes.items()}
 
-  frames = [results[frameNum] for frameNum in sorted(results)]
+  frames = [frame_info[frameNum] for frameNum in sorted(frame_info)]
   nClusters = 0
   for frame in frames:
     nPixels = len(frame.coords)
@@ -179,11 +198,12 @@ def write_to_file(out_filename,results):
     pix_columns["pix_label2D"].append(frame_labels+nClusters)
     nClusters += len(unique_labels)
 
+    #3D labels are -1 unless 3D clustering is run
+    pix_columns["pix_label3D"].append(np.full(nPixels,-1))
+
     #coords are (row,col), i.e. (y,x)
     pix_columns["pix_x"].append(frame.coords[:,1])
     pix_columns["pix_y"].append(frame.coords[:,0])
-    pix_columns["pix_x_um"].append(frame.img_x + frame.coords[:,1]*frame.pixel_size_um)
-    pix_columns["pix_y_um"].append(frame.img_y + frame.coords[:,0]*frame.pixel_size_um)
     pix_columns["pix_z_um"].append(np.full(nPixels,frame.img_z))
     pix_columns["pix_intensity"].append(frame.intensities)
     pix_columns["pix_frameNum"].append(np.full(nPixels,frame.frameNum))
@@ -201,6 +221,9 @@ def write_to_file(out_filename,results):
             "img_baseline":np.array([frame.baseline_estimate for frame in frames],dtype=np.float32),
             "img_baseline_dev":np.array([frame.residual_stdev_estimate for frame in frames],dtype=np.float32)}
 
+  return pixels,images
+
+def write_to_file(out_filename,pixels,images):
   if out_filename.endswith(".root"):
     write_to_root(out_filename,pixels,images)
   else:
@@ -218,29 +241,3 @@ def write_to_root(out_filename,pixels,images):
       tree = out_file.mktree(tree_name,branch_types)
       tree.extend(table)
       
-##############################
-##LOAD 2D CLUSTERS FROM FILE##
-##############################
-def load_cluster_file(inp_filename):
-  if inp_filename.endswith(".root"):
-    pixels,image_info = load_root_cluster_file(inp_filename)
-  else:
-    print("Error! Only root input currently supported")
-    sys.exit()
-  return pixels,image_info
-
-def load_root_cluster_file(inp_filename):
-  with up.open(inp_filename) as inp_file:
-    pixels = inp_file["clusters"].arrays(library="np")
-    image_info = inp_file["images"].arrays(library="np")
-  return pixels,image_info
-
-#############################
-##WRITE 3D CLUSTERS TO FILE##
-#############################
-def write_3d_clusters(out_filename,pixels,image_info):
-  if out_filename.endswith(".root"):
-    write_to_root(out_filename,pixels,image_info)
-  else:
-    print("Error! Only ROOT output currently supported")
-    sys.exit()

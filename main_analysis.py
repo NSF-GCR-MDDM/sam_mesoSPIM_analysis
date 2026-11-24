@@ -67,7 +67,7 @@ import tqdm
 import h5py
 from astropy.stats import mad_std
 from scipy import ndimage
-from utils import img_utils, io_utils
+from utils import img_utils, io_utils, cluster_3d_utils
 from scipy.ndimage import gaussian_filter
 import os
 
@@ -118,25 +118,27 @@ if __name__=="__main__":
   for i, frameNum in enumerate(img_frameNum):
     frame_info[frameNum] = img_utils.Frame(frameNum,img_xs[i],img_ys[i],img_zs[i],nRows,nCols,pixel_sizes_um[i])
 
+  #####################################
+  ##4. Assign stack numbers to frames##
+  #####################################
+  stacked_frame_dict = img_utils.assign_stacks(frame_info)
+
   ##################################################################
-  ##4. Generate a list of arguments to pass to our cluster finder.##
+  ##5. Generate a list of arguments to pass to our cluster finder.##
   ##################################################################
   #If we are stacking, then this is a list of lists of frames for each stack
   if args["stack_frames_flag"]:
-    #Returns a dict of frame numbers belonging to each stack indexed by (img_x, img_y)
-    stacked_frame_dict = img_utils.get_unique_stack_frame_nums(frame_info)
+    stacked_frame_nums = list(stacked_frame_dict.values())
     frames_to_process = []
-    stacked_frame_nums = []
-    for frame_nums in stacked_frame_dict.values():
-      frames_to_process.append(img_utils.gen_image_stacks(args["input_filename"],frame_nums)) 
-      stacked_frame_nums.append(frame_nums)
+    for frame_nums in stacked_frame_nums:
+      frames_to_process.append(img_utils.gen_image_stacks(args["input_filename"],frame_nums))
   else:
     #Lazy-loading
     inpFile = h5py.File(args["input_filename"],"r")
     frames_to_process = (inpFile["data"][i] for i in img_frameNum)
 
   ####################
-  ##5. Find clusters##
+  ##6. Find clusters##
   ####################
   #Single-threaded call
   print("Finding clusters")
@@ -182,22 +184,34 @@ if __name__=="__main__":
     inpFile.close()
 
   ############################################################
-  ##6. Filter out clusters that exist only in a single frame##
+  ##7. Filter out clusters that exist only in a single frame##
   ############################################################
   #Ignored if we found clusters on stacked images
   if not args["stack_frames_flag"] and not args["metadata_only_flag"] and not args["disable_neighbor_filtering"]:
-    frame_info = img_utils.filter_single_frame_clusters(frame_info,nRows,nCols)
+    frame_info = img_utils.filter_single_frame_clusters(frame_info,stacked_frame_dict,nRows,nCols)
 
-  ##############################################################
-  ##7. Merge nearby clusters in neighboring frames into hulls##
-  ##############################################################
-  #Ignored if we found clusters on stacked images, or if bridge_max_distance_px is 0. Must run after the neighbor filter.
-  if not args["stack_frames_flag"] and not args["metadata_only_flag"] and GLOBALS_DICT["CONFIG"]["bridge_max_distance_px"]>0:
-    frame_info = img_utils.bridge_neighboring_clusters(frame_info,nRows,nCols,max_distance_px=GLOBALS_DICT["CONFIG"]["bridge_max_distance_px"])
-    
-  #########################
-  ##8. Integrate clusters##
-  #########################
+  ################################################################
+  ##8. Bridge nearby clusters in-plane, smooth with convex hulls##
+  ################################################################
+  #Ignored if we found clusters on stacked images. Must run after the neighbor filter.
+  #bridge_max_distance_px of 0 hulls each cluster individually
+  if not args["metadata_only_flag"]:
+    frame_info = img_utils.bridge_clusters(frame_info,GLOBALS_DICT["CONFIG"]["bridge_max_distance_px"])
+
+  #################
+  ##9. Z-dilation##
+  #################
+  #Ignored if we found clusters on stacked images, or if z_dilation_setting is "off". Must run after the neighbor filter and bridging.
+  if not args["stack_frames_flag"] and not args["metadata_only_flag"] and GLOBALS_DICT["CONFIG"]["z_dilation_setting"]!="off":
+    #Distance is only needed in distance mode
+    z_dilation_distance_um = 0
+    if GLOBALS_DICT["CONFIG"]["z_dilation_setting"]=="distance":
+      z_dilation_distance_um = GLOBALS_DICT["CONFIG"]["z_dilation_distance_um"]
+    frame_info = img_utils.dilate_clusters_in_z(frame_info,stacked_frame_dict,GLOBALS_DICT["CONFIG"]["z_dilation_setting"],z_dilation_distance_um)
+  
+  ##########################
+  ##10. Integrate clusters##
+  ##########################
   if not GLOBALS_DICT["METADATA_ONLY"]:
     print("Integrating clusters")
     frames = list(frame_info.values())
@@ -224,8 +238,18 @@ if __name__=="__main__":
           frame_info[frameNum].residual_stdev_estimate = resultsDict["residual_stdev_estimate"]
           frame_info[frameNum].n_hot_pixels = resultsDict["n_hot_pixels"]
 
+  ######################
+  ##11. 3D clustering##
+  ######################
+  pixels,images = io_utils.build_output_columns(frame_info)
 
-  ####################
-  ##9. Write to file##
-  ####################
-  io_utils.write_to_file(args["output_filename"],frame_info)
+  #Skipped for stacked images (every frame in a stack has identical clusters) and metadata-only. pix_label3D stays -1
+  if not args["stack_frames_flag"] and not args["metadata_only_flag"]:
+    print("Forming 3D clusters")
+    pixels["pix_label3D"] = cluster_3d_utils.get_3d_clusters(pixels,images,stacked_frame_dict)
+    print(f"Reduced {len(np.unique(pixels['pix_label2D']))} 2D clusters to {len(np.unique(pixels['pix_label3D']))} 3D clusters")
+
+  ######################
+  ##12. Write to file##
+  ######################
+  io_utils.write_to_file(args["output_filename"],pixels,images)

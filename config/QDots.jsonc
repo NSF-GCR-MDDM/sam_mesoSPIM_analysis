@@ -1,0 +1,40 @@
+{
+    "n_cpu":23,
+    "camera_offset_adc": 200, //Only used if no dark frame is present
+
+    //Remove hot pixel settings. Requires point to be nSigma*noise higher than surroundings and threshold greater than 8 nearest neighbors
+    "hotPixels_nSigma":5,       //Std. Devs. of background estimate
+    "hotPixels_threshold":100,  //ADC
+
+    //Baseline estimate, used for deciding whether image is worth processing and as an estimate for identifying signal regions
+    //Two types of estimation implemented: Median filter or CMA
+    "bgnd_estimate_type": "cma",    //"median" or "cma"
+    //Median bgnd estimate parameters
+    "median_downsample": 1,         //Downsample image for median filter, can be used to speed things up but can miss structure
+    "median_kernel_size": 33,       //Must be odd! Slowest part of analysis
+    "median_blur_sigma": 10,        //For smoothing estimate after median filter
+    //CMA bgnd estimate parameters
+    "cma_halfwidth": 40,            //Calculates a running moving average over rows or columns using 2x this many values
+    "cma_reject_threshold": 3,      //If a point is more than this many sigma above the current moving average, do not include it
+    "cma_blur_sigma": 12,           //Large scale gaussian filter following CMA to smooth out artifacts
+
+    //Current approach is to use hysteresis thresholding for finding signal regions. Using baseline dev estimate, 
+    //calculates a threshold for finding seed pixels. Requires a certain number of pixels to be above this 
+    //threshold. Then includes connected pixels above lower threshold
+    "hysteresis_pre_blur_sigma": 2,
+    "hysteresis_low_sigma": 3,
+    "hysteresis_high_sigma": 5,
+    "hysteresis_min_seed_size": 5,
+
+    //Merge clusters in the same and neighboring frames that are within this many pixels of each other into a single
+    //convex hull. Recovers faint track middles between bright ends. Set to 0 to disable
+    "bridge_max_distance_px": 0,
+
+    //We mask out signal regions and then interpolate backgrounds inside the masked regions with a gaussian filter
+    "bgnd_mask_dilate_size": 3,
+    "bgnd_interpolation_sigma":15,
+
+    //Dilate events in Z
+    "z_dilation_setting": "distance",    //Setting for clustering events in 3D, either "neighbor" frames or "distance" or "off"
+    "z_dilation_distance_um": 1.5        //Only matters if z_cluster_setting is "distance"
+}

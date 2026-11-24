@@ -5,7 +5,7 @@ import astropy.units as u
 import ccdproc as ccdp
 from scipy import ndimage
 from scipy.spatial.distance import pdist
-from skimage import morphology
+from skimage import morphology, measure
 from sklearn.cluster import DBSCAN
 from photutils.background import Background2D
 import h5py
@@ -36,6 +36,9 @@ class Frame:
     self.nCols = nCols
     self.pixel_size_um = pixel_size_um
 
+    self.stack_id = -1 #Which image stack this frame belongs to
+    self.stack_idx = -1 #Index of this frame in the stack
+
     self.coords = np.empty((0,2),dtype=int)
     self.labels = np.empty((0,),dtype=int)
     self.intensities = np.empty((0,),dtype=np.float32)
@@ -58,40 +61,10 @@ class Frame:
 
 GLOBALS_DICT = None
 def init_worker(globals_dict):
-  """
-  Initialize global processing parameters for each of the core we run our analysis pipeline on.
-
-  Parameters
-  ----------
-  globals_dict : dict
-      Dictionary containing configuration parameters, dark frame, and
-      processing flags.
-
-  Returns
-  -------
-  None
-  """
   global GLOBALS_DICT
   GLOBALS_DICT = globals_dict
 
 def combine_darks(darks,sigma_thresh=5):
-  """
-  Combine multiple dark frames into a single averaged dark image.
-
-  The input frames are sigma clipped before averaging to suppress outliers.
-
-  Parameters
-  ----------
-  darks : array-like
-      Numpy array of dark images with shape (n_frames, n_rows, n_cols).
-  sigma_thresh : float, optional
-      Sigma threshold used for clipping outlier values of a pixel between different dark frames.
-
-  Returns
-  -------
-  numpy.ndarray
-      Combined dark image with shape (n_rows, n_cols) and dtype float32.
-  """
   dark_ccds = [ccdp.CCDData(darks[i], unit=u.adu) for i in range(darks.shape[0])]
   combined_dark_ccd = ccdp.combine(dark_ccds, method='average', sigma_clip=True, 
                                     sigma_clip_low_thresh=sigma_thresh, sigma_clip_high_thresh=sigma_thresh, 
@@ -101,34 +74,32 @@ def combine_darks(darks,sigma_thresh=5):
   del dark_ccds
   return dark_frame
 
-def get_unique_stack_frame_nums(frame_info):
-  """
-  Return all frames corresponding to the same img_x and img_y positions, i.e. what we need to form a stack
-
-  Parameters
-  ----------
-  frame_info : dict
-      Dictionary of Frame objects indexed by frame number.
-
-  Returns
-  -------
-  dict
-      Dictionary indexed by (img_x, img_y), with each value containing the
-      frame numbers belonging to that image stack.
-  """
-  stacked_frame_dict = {}
+def assign_stacks(frame_info):
+  #Group frame numbers by (img_x, img_y)
+  xy_groups = {}
   for frame in frame_info.values():
     xy_tuple = (float(frame.img_x),float(frame.img_y))
-    if not xy_tuple in stacked_frame_dict:
-      stacked_frame_dict[xy_tuple] = [frame.frameNum]
+    if xy_tuple not in xy_groups:
+      xy_groups[xy_tuple] = [frame.frameNum]
     else:
-      stacked_frame_dict[xy_tuple].append(frame.frameNum)
-      
-  print(f"Found {len(stacked_frame_dict)} unique (x,y) image stacks. Stack coords are:")
-  for xy_tuple in stacked_frame_dict.keys():
-    print(xy_tuple)
+      xy_groups[xy_tuple].append(frame.frameNum)
+
+  print(f"Found {len(xy_groups)} unique (x,y) image stacks:")
+
+  stacked_frame_dict = {}
+  for stack_id,(xy_tuple,frame_nums) in enumerate(xy_groups.items()):
+    #Sort by z, assign stack id and index within stack
+    frame_nums.sort(key=lambda frameNum: frame_info[frameNum].img_z)
+    
+    for stack_idx,frameNum in enumerate(frame_nums):
+      frame_info[frameNum].stack_id = stack_id
+      frame_info[frameNum].stack_idx = stack_idx
+    stacked_frame_dict[stack_id] = frame_nums
+
+    print(f"  Stack {stack_id}: (x,y) = {xy_tuple}, {len(frame_nums)} frames")
 
   return stacked_frame_dict
+
 
 def gen_image_stacks(inp_filename, frameNumbers):
   """
@@ -399,26 +370,6 @@ def compute_threshold_mask(subtracted_frame,low,high,min_seed_size=1):
   return threshold_mask.astype(np.bool_)
 
 def get_clustered_connected_pixels(threshold_mask):
-  """
-  Identify connected clusters in a threshold mask.
-
-  Above-threshold pixels connected through horizontal, vertical, or 
-  diagonal are assigned to the same cluster.
-
-  Parameters
-  ----------
-  threshold_mask : numpy.ndarray
-      Boolean 2D mask containing candidate signal pixels.
-
-  Returns
-  -------
-  numpy.ndarray
-      Integer array with shape (n_pixels, 2) containing pixel coordinates
-      as (row, column).
-  numpy.ndarray
-      Integer array with shape (n_pixels,) containing the cluster label
-      associated with each coordinate.
-  """
   #Label touching signal regions as separate clusters
   labeled_mask,__ = ndimage.label(threshold_mask,structure=np.ones((3,3),dtype=bool))
 
@@ -471,40 +422,12 @@ def interpolate_backgrounds_gaussian(img,bgnd_mask,sigma=40):
 
   return interp_estimate
 
-def filter_single_frame_clusters(cluster_info,nRows,nCols):
-  """
-  Remove 2D clusters that do not overlap signal in an adjacent z slice.
-
-  Frames are grouped by their image x and y coordinates and sorted by z
-  position. For each cluster in a frame, the entire cluster is retained if
-  at least one of its pixels overlaps a selected pixel in either the
-  preceding or following frame in the stack. Clusters with no neighboring
-  slice overlap are removed. If only one slice is analyzed, keeps all.
-
-  Parameters
-  ----------
-  cluster_info : dict
-      Dictionary of Frame objects indexed by frame number.
-  nRows : int
-      Number of rows in each image.
-  nCols : int
-      Number of columns in each image.
-
-  Returns
-  -------
-  dict
-      Updated dictionary of Frame objects containing only clusters with
-      neighboring-slice overlap.
-  """
-  #Get unique stacks i.e. lists of frames with same img_x, img_y
-  frame_stacks = get_unique_stack_frame_nums(cluster_info).values()
+def filter_single_frame_clusters(cluster_info,frame_stack_dict,nRows,nCols):
 
   #Track how many clusters are removed
   nRemoved=0
 
-  for stack in frame_stacks:
-    #Sort stack by Z      
-    stack.sort(key=lambda frameNum: cluster_info[frameNum].img_z)
+  for stack in frame_stack_dict.values():
 
     #Warn if neighbor clusters are far apart, with "far" being 20um
     for i in range(len(stack)-1):
@@ -563,86 +486,84 @@ def filter_single_frame_clusters(cluster_info,nRows,nCols):
   print(f"Removed {nRemoved} clusters without events in neighboring frames")
   return cluster_info
 
-def bridge_neighboring_clusters(cluster_info,nRows,nCols,max_distance_px):
-  #Get unique stacks i.e. lists of frames with same img_x, img_y
-  frame_stacks = get_unique_stack_frame_nums(cluster_info).values()
 
-  print("Bridging neighboring clusters")
+def bridge_clusters(frame_info,max_distance_px):
+  print("Bridging clusters")
 
-  #Save original coords so bridges added in one frame don't feed into the next
-  original_coords = {frameNum:frame.coords.copy() for frameNum,frame in cluster_info.items()}
-
-  #Growing each blob by half the bridge distance makes blobs within the bridge distance touch
+  #Growing clusters by half the bridge distance makes clusters within the bridge distance touch
   grow_radius = max_distance_px/2.
 
-  #Track how many groups are bridged
-  nBridged=0
+  for frame in frame_info.values():
+    #Nothing to bridge in an empty frame
+    if len(frame.coords)==0:
+      continue
 
-  for stack in frame_stacks:
-    #Sort stack by Z
-    stack.sort(key=lambda frameNum: cluster_info[frameNum].img_z)
+    #Draw this frame's cluster pixels into a mask
+    cluster_mask = np.zeros((frame.nRows,frame.nCols),dtype=bool)
+    cluster_mask[frame.coords[:,0],frame.coords[:,1]] = True
 
-    #Step through frameNum
+    #Dilate the signal by half the bridge distance. Clusters closer than the bridge distance now touch
+    #distance_transform_edt calculates the distance of each pixel to the nearest 0 in the array, so
+    #this returns a map of all pixels within grow_radius of a signal pixel
+    grown_mask = ndimage.distance_transform_edt(~cluster_mask) <= grow_radius
+
+    #Now we re-label the connected components using the grown_mask
+    region_map,__ = ndimage.label(grown_mask,structure=np.ones((3,3),dtype=bool))
+
+    #Go back and assign (undilated) signal pixels based on our new labels.
+    signal_regions = region_map*cluster_mask
+
+    #One convex hull per region, around all its signal pixels together. This fills the gap between clusters in the same region
+    hull_mask = np.zeros((frame.nRows,frame.nCols),dtype=bool)
+    #One entry per cluster label in signal_regions (background 0 is skipped automatically)
+    for cluster in measure.regionprops(signal_regions):
+      #cluster.slice is the box around the cluster, cluster.image_convex is its hull inside that box
+      hull_mask[cluster.slice] = hull_mask[cluster.slice] | cluster.image_convex
+
+    #Relabel. Overlapping or touching hulls become one cluster
+    frame.coords,frame.labels = get_clustered_connected_pixels(hull_mask)
+
+  return frame_info
+
+def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilation_distance_um):
+  print("Dilating clusters in z")
+  eps = 1e-6 #to deal with float precision when grouping frames by deltaZ
+
+  #Save original coords so pixels added to one frame don't spread to further frames
+  original_coords = {}
+  for frameNum,frame in frame_info.items():
+    original_coords[frameNum] = frame.coords.copy()
+
+  #Loop over stacks
+  for stack in frame_stack_dict.values():
+    #z of each frame in this stack, sorted since the stack is sorted
+    stack_zs = np.array([frame_info[frameNum].img_z for frameNum in stack])
+
+    #Loop over frames in the stack
     for iframe,frameNum in enumerate(stack):
-      coords = cluster_info[frameNum].coords
-      labels = cluster_info[frameNum].labels
+      frame = frame_info[frameNum]
 
-      if len(coords)==0:
-        continue
+      #Find the frames in this frame's dilation window, including this frame. The stack is sorted by z, so the window is a slice of it
+      if z_dilation_setting=="neighbor":
+        dilation_frameNums = stack[max(0,iframe-1):iframe+2]
+      else:
+        #First and one-past-last frames within the dilation distance. Small tolerance for float rounding
+        start = np.searchsorted(stack_zs,stack_zs[iframe]-z_dilation_distance_um-eps,side="left")
+        end = np.searchsorted(stack_zs,stack_zs[iframe]+z_dilation_distance_um+eps,side="right")
+        dilation_frameNums = stack[start:end]
 
-      #Project original clusters from this frame and its neighbors onto one image
-      stackedFrame = np.zeros((nRows,nCols),dtype=bool)
-      for jframe in range(max(0,iframe-1),min(len(stack),iframe+2)):
-        stackedCoords = original_coords[stack[jframe]]
-        stackedFrame[stackedCoords[:,0],stackedCoords[:,1]] = True
+      #Project the original pixels of every frame in the dilation window, including this one
+      combined_mask = np.zeros((frame.nRows,frame.nCols),dtype=bool)
+      for dilationFrameNum in dilation_frameNums:
+        dilation_coords = original_coords[dilationFrameNum]
+        combined_mask[dilation_coords[:,0],dilation_coords[:,1]] = True
 
-      #Grow blobs by half the bridge distance. Blobs that now touch form a group
-      grown_mask = ndimage.distance_transform_edt(~stackedFrame) <= grow_radius
-      group_map,__ = ndimage.label(grown_mask,structure=np.ones((3,3),dtype=bool))
-      group_slices = ndimage.find_objects(group_map)
+      #Cluster the projected pixels. Clusters connected through pixels from the window merge into one
+      frame.coords,frame.labels = get_clustered_connected_pixels(combined_mask)
 
-      #Holds added hull pixels and the label of the group each has been bridged under
-      new_coords = [coords]
-      new_labels = [labels.copy()]
-      bridged_groups = {}
+  return frame_info
 
-      #Step through clusters
-      for label in np.unique(labels):
-        cluster_mask = (labels==label)
-        first_pix = coords[cluster_mask][0]
-        group = group_map[first_pix[0],first_pix[1]]
-
-        #Group already bridged by an earlier cluster in this frame. Merge this cluster into it
-        if group in bridged_groups:
-          new_labels[0][cluster_mask] = bridged_groups[group]
-          continue
-
-        #Crop to the group's bounding box, get the group's original (un-grown) pixels
-        group_slice = group_slices[group-1]
-        group_pix = stackedFrame[group_slice] & (group_map[group_slice]==group)
-
-        #Fill the gap between blobs with the convex hull of the group's pixels
-        hull = morphology.convex_hull_image(group_pix)
-        hull_coords = np.argwhere(hull) + np.array([group_slice[0].start,group_slice[1].start])
-
-        new_coords.append(hull_coords)
-        new_labels.append(np.full(len(hull_coords),label,dtype=labels.dtype))
-        bridged_groups[group] = label
-        nBridged+=1
-
-      #Combine, removing duplicate pixels. Original pixels come first so they keep their label if duplicated
-      all_coords = np.concatenate(new_coords)
-      all_labels = np.concatenate(new_labels)
-      __,unique_idx = np.unique(all_coords,axis=0,return_index=True)
-      unique_idx = np.sort(unique_idx)
-
-      cluster_info[frameNum].coords = all_coords[unique_idx]
-      cluster_info[frameNum].labels = all_labels[unique_idx]
-
-  print(f"Bridged {nBridged} groups of clusters within {max_distance_px} pixels in neighboring frames")
-  return cluster_info
-
-
+#######################################################################################################
 def find_clusters(img):
   """
   Find and label candidate signal clusters in a 2D image.
@@ -780,6 +701,9 @@ def find_clusters(img):
   ##########
   return {"coords":coords,"labels":labels,"baseline_estimate":baseline_estimate,"residual_stdev_estimate":residual_stdev_estimate,"n_hot_pixels":n_hot_pixels}
 
+
+
+#####################################################################################
 def integrate_clusters(frame):
   """
   Integrate previously identified signal pixels and calculate image metadata.
@@ -907,110 +831,3 @@ def integrate_clusters(frame):
   ##########
   return {"frameNum":frameNum,"intensities":intensities,
           "baseline_estimate":baseline_estimate,"residual_stdev_estimate":residual_stdev_estimate,"n_hot_pixels":n_hot_pixels}
-
-def calc_cluster_quantities(frame,length_threshold_sigma=2):
-  """
-  Calculate 2D quantities for each cluster in a frame.
-
-  The total background-subtracted intensity and peak pixel intensity are
-  calculated using all pixels in each cluster. The 2D track length is
-  estimated as the maximum separation between cluster pixels whose
-  background-subtracted intensity exceeds a specified multiple of the
-  residual image noise.
-
-  Parameters
-  ----------
-  frame : Frame
-      Frame object containing cluster coordinates, labels, integrated pixel
-      intensities, and the residual image noise estimate.
-  length_threshold_sigma : float, optional
-      Minimum pixel intensity, in units of the residual image standard
-      deviation, required for a pixel to be included in the track-length
-      calculation.
-
-  Returns
-  -------
-  None
-  """
-  cluster_labels = np.unique(frame.labels)
-
-  pixel_size_um = frame.pixel_size_um
-  frame.cluster_labels = cluster_labels
-  frame.cluster_integrals = np.empty(len(cluster_labels),dtype=np.float32)
-  frame.cluster_peaks = np.empty(len(cluster_labels),dtype=np.float32)
-  frame.cluster_lengths_um = np.empty(len(cluster_labels),dtype=np.float32)
-  frame.cluster_sizes_um2 = np.empty(len(cluster_labels),dtype=np.float32)
-  frame.cluster_x_sizes_um = np.empty(len(cluster_labels),dtype=np.float32)
-  frame.cluster_y_sizes_um = np.empty(len(cluster_labels),dtype=np.float32)
-
-  for i,label in enumerate(cluster_labels):
-    cluster_mask = (frame.labels==label)
-    cluster_coords = frame.coords[cluster_mask]
-    cluster_intensities = frame.intensities[cluster_mask]
-
-    #Calculate integrals
-    frame.cluster_integrals[i] = np.sum(cluster_intensities)
-
-    #Calculate peak pixels
-    frame.cluster_peaks[i] = np.max(cluster_intensities)
-
-    #Calculate track length, removing pixels below noise threshold
-    length_threshold = length_threshold_sigma*frame.residual_stdev_estimate
-    track_coords = cluster_coords[cluster_intensities>length_threshold]
-    if len(track_coords)>1:
-      frame.cluster_lengths_um[i] = np.max(pdist(track_coords))*pixel_size_um
-    else:
-      frame.cluster_lengths_um[i] = 0
-
-    #Calculate size after removing pixels below threshold
-    frame.cluster_sizes_um2[i] = len(track_coords)*pixel_size_um*pixel_size_um
-
-    #Calculate x and y dims
-    if len(track_coords)>0:
-      frame.cluster_x_sizes_um[i] = (np.ptp(track_coords[:,1]) + 1) * pixel_size_um
-      frame.cluster_y_sizes_um[i] = (np.ptp(track_coords[:,0]) + 1) * pixel_size_um
-    else:
-      frame.cluster_x_sizes_um[i] = 0
-      frame.cluster_y_sizes_um[i] = 0
-
-#TODO update
-def filter_clusters_by_integral_threshold(coords,labels,img,threshold=750):
-
-  unique_labels = np.unique(labels)
-  unique_labels = unique_labels[unique_labels >= 0]
-
-  keep_labels = []
-
-  for lab in unique_labels:
-    mask = (labels == lab)
-    cluster_coords = coords[mask]
-    rows = cluster_coords[:,0]
-    cols = cluster_coords[:,1]
-
-    cluster_sum = np.sum(img[rows, cols])
-
-    if cluster_sum >= threshold:
-      keep_labels.append(lab)
-
-  keep_mask = np.isin(labels, keep_labels)
-
-  coords = coords[keep_mask]
-  labels = labels[keep_mask]
-  return coords,labels
-
-def filter_clusters_by_max_size(coords,labels,max_cluster_size=500):
-  #Max cluster size cut
-  if max_cluster_size > 0:
-    unique_labels = np.unique(labels)
-    cluster_sizes = []
-
-    for i,label in enumerate(unique_labels):
-      cluster_points = (labels == label)
-      cluster_sizes.append(cluster_points.sum())
-    cluster_sizes = np.array(cluster_sizes)
-    
-    valid_cluster_labels = unique_labels[(cluster_sizes<=max_cluster_size)] 
-    min_size_mask = np.isin(labels, valid_cluster_labels)
-    coords = coords[min_size_mask]
-    labels = labels[min_size_mask]
-  return coords,labels
