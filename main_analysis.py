@@ -193,17 +193,28 @@ if __name__=="__main__":
   ################################################################
   ##8. Bridge nearby clusters in-plane, smooth with convex hulls##
   ################################################################
-  #Ignored if we found clusters on stacked images. Must run after the neighbor filter.
-  #bridge_max_distance_px of 0 hulls each cluster individually
+  #Must run after the neighbor filter. bridge_max_distance_px of 0 hulls each cluster individually
   if not args["metadata_only_flag"]:
     print("Bridging clusters")
-    frames = list(frame_info.values())
-    with mp.Pool(initializer=img_utils.init_worker,initargs=(GLOBALS_DICT,),processes=n_cpu) as pool:
-      for resultsDict in tqdm.tqdm(pool.imap(img_utils.bridge_clusters,frames),total=len(frames)):
-        frameNum = resultsDict["frameNum"]
-        frame_info[frameNum].coords = resultsDict["coords"]
-        frame_info[frameNum].labels = resultsDict["labels"]
-        
+
+    #Stacked mode: every frame in a stack has the same clusters, so bridge once per stack and copy to all its frames
+    if args["stack_frames_flag"]:
+      img_utils.init_worker(GLOBALS_DICT)
+      for frame_nums in stacked_frame_dict.values():
+        resultsDict = img_utils.bridge_clusters(frame_info[frame_nums[0]])
+        for frameNum in frame_nums:
+          frame_info[frameNum].coords = resultsDict["coords"]
+          frame_info[frameNum].labels = resultsDict["labels"]
+
+    #Otherwise each frame is bridged independently, in parallel
+    else:
+      frames = list(frame_info.values())
+      with mp.Pool(initializer=img_utils.init_worker,initargs=(GLOBALS_DICT,),processes=n_cpu) as pool:
+        for resultsDict in tqdm.tqdm(pool.imap(img_utils.bridge_clusters,frames),total=len(frames)):
+          frameNum = resultsDict["frameNum"]
+          frame_info[frameNum].coords = resultsDict["coords"]
+          frame_info[frameNum].labels = resultsDict["labels"]
+
   #################
   ##9. Z-dilation##
   #################
@@ -247,15 +258,21 @@ if __name__=="__main__":
   ######################
   ##11. 3D clustering##
   ######################
+  print("Preparing output")
   pixels,images = io_utils.build_output_columns(frame_info)
 
-  #Skipped for stacked images (every frame in a stack has identical clusters) and metadata-only. pix_label3D stays -1
-  if not args["stack_frames_flag"] and not args["metadata_only_flag"]:
+  #Skipped for metadata-only, where pix_label3D stays -1
+  if not args["metadata_only_flag"]:
     print("Forming 3D clusters")
-    pixels["pix_label3D"] = cluster_3d_utils.get_3d_clusters(pixels,images,stacked_frame_dict)
+    #Stacked mode: every frame in a stack has identical clusters, so each stacked cluster is one 3D cluster
+    if args["stack_frames_flag"]:
+      pixels["pix_label3D"] = cluster_3d_utils.get_stacked_3d_clusters(pixels,stacked_frame_dict)
+    else:
+      pixels["pix_label3D"] = cluster_3d_utils.get_3d_clusters(pixels,images,stacked_frame_dict)
     print(f"Reduced {len(np.unique(pixels['pix_label2D']))} 2D clusters to {len(np.unique(pixels['pix_label3D']))} 3D clusters")
-
+    
   ######################
   ##12. Write to file##
   ######################
+  print("Writing output files")
   io_utils.write_to_file(args["output_filename"],pixels,images)

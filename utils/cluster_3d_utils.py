@@ -1,5 +1,7 @@
 import numpy as np
 import tqdm
+
+
 def get_3d_clusters(pixels,image_info,stack_lists):
   next_global_cluster_id = 1
   merged_into = {} #If we need to re-label 3D clusters, this keeps a map of that
@@ -14,7 +16,7 @@ def get_3d_clusters(pixels,image_info,stack_lists):
   for frame_nums in stack_lists.values():
 
     #Step through the frames in this stack
-    for iframe,frame_num in enumerate(tqdm.tqdm(frame_nums,desc="3D clustering")):
+    for iframe,frame_num in enumerate(tqdm.tqdm(frame_nums)):
       if iframe==0:
         prev_img = np.zeros(frame_shapes[frame_num],dtype=int)
       current_img = np.zeros_like(prev_img)
@@ -86,4 +88,27 @@ def get_3d_clusters(pixels,image_info,stack_lists):
 
   #Each pixel gets the 3D label of its 2D cluster
   pix_label3D = label3D_of_2D[pixels["pix_label2D"]].astype(np.int32)
+  return pix_label3D
+
+def get_stacked_3d_clusters(pixels,stack_lists):
+  #In stacked mode every frame in a stack has the same clusters, so each stacked cluster is one 3D cluster.
+  #Its 3D label is its label within the frame, plus an offset so labels are unique across stacks
+  pix_label3D = np.full(len(pixels["pix_label2D"]),-1,dtype=np.int32)
+  nClusters = 0
+  for frame_nums in stack_lists.values():
+    nStackClusters = 0
+    for frame_num in frame_nums:
+      #Grab the pixels of this frame. Pixels are written in frame order, so each frame is one block
+      start = np.searchsorted(pixels["pix_frameNum"],frame_num,side="left")
+      end = np.searchsorted(pixels["pix_frameNum"],frame_num,side="right")
+      frame_labels = pixels["pix_label2D"][start:end]
+      if len(frame_labels)==0:
+        continue
+
+      #2D labels are consecutive within a frame, so subtracting the smallest gives each cluster's label within the frame
+      cluster_labels = frame_labels-frame_labels.min()
+      pix_label3D[start:end] = cluster_labels+nClusters
+      nStackClusters = cluster_labels.max()+1
+
+    nClusters += nStackClusters
   return pix_label3D
