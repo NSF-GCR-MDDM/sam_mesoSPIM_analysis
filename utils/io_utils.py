@@ -130,12 +130,24 @@ def parse_args():
 
   #Check if background estimate type is valid
   if "bgnd_estimate_type" in config:
-    if not config["bgnd_estimate_type"] in ["median","cma"]:
-      print(f"Invalid background_estimate_type in config! Choices are 'median' or 'cma'. You put {config['bgnd_estimate_type']}")
+    if not config["bgnd_estimate_type"] in ["median","cma","levelset"]:
+      print(f"Invalid background_estimate_type in config! Choices are 'median', 'cma' or 'levelset'. You put {config['bgnd_estimate_type']}")
       sys.exit()
   else:
-    print(f"No background_estimate_type provided in config! Choices are 'median' or 'cma'")
+    print(f"No background_estimate_type provided in config! Choices are 'median', 'cma' or 'levelset'")
     sys.exit()
+
+  #Level set settings are only needed in levelset mode
+  if config["bgnd_estimate_type"]=="levelset":
+    for key in ["levelset_min_region_size","levelset_smooth_sigma"]:
+      if not key in config:
+        print(f"No {key} provided in config! Required when bgnd_estimate_type is 'levelset'")
+        sys.exit(1)
+      if config[key] < 0:
+        print(f"{key} must be at least 0")
+        sys.exit(1)
+        
+      
 
   #Enable plotting flags
   plot_clusters_flag=False
@@ -195,22 +207,24 @@ def build_output_columns(frame_info):
 
     #Consecutive 2D labels, unique across the file
     unique_labels,frame_labels = np.unique(frame.labels,return_inverse=True)
-    pix_columns["pix_label2D"].append(frame_labels+nClusters)
+    pix_columns["pix_label2D"].append((frame_labels+nClusters).astype(pix_dtypes["pix_label2D"]))
     nClusters += len(unique_labels)
 
     #3D labels are -1 unless 3D clustering is run
-    pix_columns["pix_label3D"].append(np.full(nPixels,-1))
+    pix_columns["pix_label3D"].append(np.full(nPixels,-1,dtype=pix_dtypes["pix_label3D"]))
 
     #coords are (row,col), i.e. (y,x)
-    pix_columns["pix_x"].append(frame.coords[:,1])
-    pix_columns["pix_y"].append(frame.coords[:,0])
-    pix_columns["pix_z_um"].append(np.full(nPixels,frame.img_z))
-    pix_columns["pix_intensity"].append(frame.intensities)
-    pix_columns["pix_frameNum"].append(np.full(nPixels,frame.frameNum))
+    pix_columns["pix_x"].append(frame.coords[:,1].astype(pix_dtypes["pix_x"]))
+    pix_columns["pix_y"].append(frame.coords[:,0].astype(pix_dtypes["pix_y"]))
+    pix_columns["pix_z_um"].append(np.full(nPixels,frame.img_z,dtype=pix_dtypes["pix_z_um"]))
+    pix_columns["pix_intensity"].append(frame.intensities.astype(pix_dtypes["pix_intensity"]))
+    pix_columns["pix_frameNum"].append(np.full(nPixels,frame.frameNum,dtype=pix_dtypes["pix_frameNum"]))
+
 
   pixels = {name:np.concatenate(arrays).astype(pix_dtypes[name]) for name,arrays in pix_columns.items()}
 
   images = {"img_frameNum":np.array([frame.frameNum for frame in frames],dtype=np.int32),
+            "img_stack":np.array([frame.stack_id for frame in frames],dtype=np.int32),
             "img_x_um":np.array([frame.img_x for frame in frames],dtype=np.float64),
             "img_y_um":np.array([frame.img_y for frame in frames],dtype=np.float64),
             "img_z_um":np.array([frame.img_z for frame in frames],dtype=np.float64),
@@ -219,7 +233,8 @@ def build_output_columns(frame_info):
             "img_pixel_size_um":np.array([frame.pixel_size_um for frame in frames],dtype=np.float32),
             "img_nHotPixels":np.array([frame.n_hot_pixels for frame in frames],dtype=np.int32),
             "img_baseline":np.array([frame.baseline_estimate for frame in frames],dtype=np.float32),
-            "img_baseline_dev":np.array([frame.residual_stdev_estimate for frame in frames],dtype=np.float32)}
+            "img_baseline_dev":np.array([frame.residual_stdev_estimate for frame in frames],dtype=np.float32),
+            "img_nClusters2D":np.array([len(np.unique(frame.labels)) for frame in frames],dtype=np.int32)}
 
   return pixels,images
 
@@ -232,12 +247,17 @@ def write_to_file(out_filename,pixels,images):
 
   print(f"Wrote output clusters to {out_filename}")
 
-def write_to_root(out_filename,pixels,images):
+def write_to_root(out_filename,pixels,images,chunk_size=50_000_000):
+  #ROOT baskets can't exceed 2 GiB, so each tree is written in chunks of rows. 50M rows is 200 MB for a 4-byte branch
   with up.recreate(out_filename) as out_file:
     for tree_name,table in [("clusters",pixels),("images",images)]:
       branch_types = {}
       for name in table:
         branch_types[name] = table[name].dtype
       tree = out_file.mktree(tree_name,branch_types)
-      tree.extend(table)
-      
+      nRows = len(next(iter(table.values())))
+      for start in range(0,nRows,chunk_size):
+        chunk = {}
+        for name in table:
+          chunk[name] = table[name][start:start+chunk_size]
+        tree.extend(chunk)

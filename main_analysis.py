@@ -260,6 +260,7 @@ if __name__=="__main__":
   ######################
   print("Preparing output")
   pixels,images = io_utils.build_output_columns(frame_info)
+  del frame_info #Free up memory after forming output
 
   #Skipped for metadata-only, where pix_label3D stays -1
   if not args["metadata_only_flag"]:
@@ -269,8 +270,13 @@ if __name__=="__main__":
       pixels["pix_label3D"] = cluster_3d_utils.get_stacked_3d_clusters(pixels,stacked_frame_dict)
     else:
       pixels["pix_label3D"] = cluster_3d_utils.get_3d_clusters(pixels,images,stacked_frame_dict)
-    print(f"Reduced {len(np.unique(pixels['pix_label2D']))} 2D clusters to {len(np.unique(pixels['pix_label3D']))} 3D clusters")
-    
+    print(f"Reduced {pixels['pix_label2D'].max()+1} 2D clusters to {pixels['pix_label3D'].max()+1} 3D clusters")
+
+    #Write pixels grouped by 3D cluster, in frame order within each cluster. Stable, so the existing frame order is kept
+    order = np.argsort(pixels["pix_label3D"],kind="stable")
+    for name in pixels:
+      pixels[name] = pixels[name][order]  
+
   ######################
   ##12. Write to file##
   ######################

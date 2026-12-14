@@ -203,6 +203,155 @@ def clean_hot_pixels_median_spike(img, nSigma=5, threshold=100):
 
   return img,n_hot_pixels 
 
+
+
+def estimate_background_levelset(frame,min_region_size=200,smooth_sigma=15.,find_sigma=1.5,bin_width_nSigma=2.,step_nSigma=5.):
+  """
+  Estimate the image background as smooth segments separated by sharp steps.
+
+  1. Find background pixels: the image is lightly smoothed (`find_sigma`) and
+     binned in intensity, with bins `bin_width_nSigma` noise sigma wide. In each
+     bin, connected groups of at least `min_region_size` pixels are background.
+     Dots are small groups and are left out. A second set of bins, offset by
+     half a bin, catches regions split across a bin edge.
+  2. Split the background into segments at sharp steps: pixels where the
+     gradient of the lightly smoothed image is above `step_nSigma` times its
+     noise are removed, and the rest is labeled into connected segments.
+     Segments smaller than `min_region_size` are dropped. Long step lines (the
+     edges themselves) use the lightly smoothed image as background.
+  3. Average the unsmoothed image within each segment (`smooth_sigma`), using
+     only that segment's background pixels, so a step between two segments is
+     never smoothed over. Every other pixel (dots) is assigned to the nearest
+     segment and filled from that segment's average.
+
+  Only `min_region_size` and `smooth_sigma` are meant to be set per data set.
+  The others are in units of the measured noise and should not need changing.
+
+  Parameters
+  ----------
+  frame : numpy.ndarray
+      Input 2D image.
+  min_region_size : int, optional
+      Minimum number of connected pixels for a region or segment to count as background,
+      and minimum length in pixels of a step line. Should be well above the size of a dot.
+  smooth_sigma : float, optional
+      Gaussian sigma, in pixels, for averaging within each segment.
+  find_sigma : float, optional
+      Gaussian sigma, in pixels, of the smoothing used only to find regions and steps.
+  bin_width_nSigma : float, optional
+      Intensity bin width, in units of the noise of the lightly smoothed image.
+  step_nSigma : float, optional
+      Gradient threshold for a step, in units of the gradient noise.
+
+  Returns
+  -------
+  numpy.ndarray
+      Estimated background image with the same shape as the input frame.
+  """
+  img = frame.astype(np.float32)
+
+  #Per-pixel noise from differences of horizontal neighbors. Insensitive to smooth backgrounds and sparse dots
+  noise = mad_std(np.diff(img,axis=1),ignore_nan=True)/np.sqrt(2)
+
+  #Blank or constant frames (e.g. all-zero frames from stopped runs): nothing to find, return the median
+  if not np.isfinite(noise) or noise<=0:
+    return np.full(img.shape,np.nanmedian(img),dtype=np.float32)
+
+  #Lightly smoothed image, only used to find background pixels and steps.
+  #A 2D Gaussian of sigma s reduces white noise by 1/(2*sqrt(pi)*s)
+  smoothed = gaussian_filter(img,sigma=find_sigma)
+  smoothed_noise = noise/(2*np.sqrt(np.pi)*find_sigma)
+  bin_width = bin_width_nSigma*smoothed_noise
+
+  #############################
+  ##1. Find background pixels##
+  #############################
+  background_mask = np.zeros(img.shape,dtype=bool)
+  lowest = np.min(smoothed)
+  for offset in [0,0.5*bin_width]:
+    bin_index = np.floor((smoothed-lowest+offset)/bin_width).astype(np.int64)
+    #Skip bins with too few pixels in the whole image to hold a region
+    bin_counts = np.bincount(bin_index.ravel())
+    for this_bin in np.flatnonzero(bin_counts>=min_region_size):
+      labels,__ = ndimage.label(bin_index==this_bin)
+      region_sizes = np.bincount(labels.ravel())
+      keep_label = region_sizes>=min_region_size
+      keep_label[0] = False #Label 0 is everything outside the bin
+      background_mask |= keep_label[labels]
+
+  ######################################
+  ##2. Split background at sharp steps##
+  ######################################
+  #Gradient of the lightly smoothed image, with its noise measured on background pixels
+  grad_y,grad_x = np.gradient(smoothed)
+  if np.any(background_mask):
+    grad_noise = mad_std(np.concatenate((grad_x[background_mask],grad_y[background_mask])))
+  else:
+    grad_noise = mad_std(np.concatenate((grad_x.ravel(),grad_y.ravel())))
+  step_mask = np.hypot(grad_x,grad_y) > step_nSigma*grad_noise
+
+  #Long step lines (the edges themselves) keep the lightly smoothed image as background, so the transition between
+  #segments is modeled. A line must span at least min_region_size pixels in x or y, which leaves out the rims of dots
+  #and aggregates (rings no wider than the object)
+  step_labels,nSteps = ndimage.label(step_mask)
+  keep_step = np.zeros(nSteps+1,dtype=bool)
+  for step,box in enumerate(ndimage.find_objects(step_labels),start=1):
+    keep_step[step] = max(box[0].stop-box[0].start,box[1].stop-box[1].start) >= min_region_size
+  edge_lines = keep_step[step_labels]
+  #Widen the lines by a few pixels to cover the tails of the transition, which fall just below the gradient threshold
+  edge_lines = ndimage.binary_dilation(edge_lines,iterations=int(np.ceil(2*find_sigma)))
+
+  #Connected segments of background, keeping only large ones. Labels renumbered 1..nSegments
+  segment_labels,__ = ndimage.label(background_mask & ~step_mask)
+  segment_sizes = np.bincount(segment_labels.ravel())
+  keep_segment = segment_sizes>=min_region_size
+  keep_segment[0] = False
+  new_label = np.zeros(len(segment_sizes),dtype=np.int64)
+  new_label[keep_segment] = np.arange(1,np.count_nonzero(keep_segment)+1)
+  segment_labels = new_label[segment_labels]
+  nSegments = np.count_nonzero(keep_segment)
+
+  #No background found: return the median
+  if nSegments==0:
+    return np.full(img.shape,np.nanmedian(img),dtype=np.float32)
+
+  #Every pixel belongs to its nearest segment. Segment pixels belong to their own
+  __,nearest = ndimage.distance_transform_edt(segment_labels==0,return_indices=True)
+  pixel_segment = segment_labels[nearest[0],nearest[1]]
+
+  ##################################
+  ##3. Average within each segment##
+  ##################################
+  bgnd = np.zeros(img.shape,dtype=np.float32)
+  pad = int(np.ceil(4*smooth_sigma)) #Gaussian truncated at 4 sigma
+  for segment,box in enumerate(ndimage.find_objects(pixel_segment),start=1):
+    if box is None:
+      continue
+    #Bounding box of the pixels this segment fills, padded so the average can use segment pixels just outside it
+    y0 = max(box[0].start-pad,0)
+    y1 = min(box[0].stop+pad,img.shape[0])
+    x0 = max(box[1].start-pad,0)
+    x1 = min(box[1].stop+pad,img.shape[1])
+
+    #Normalized convolution: average of this segment's own background pixels only
+    weights = (segment_labels[y0:y1,x0:x1]==segment).astype(np.float32)
+    blurred_vals = gaussian_filter(img[y0:y1,x0:x1]*weights,sigma=smooth_sigma,truncate=4)
+    blurred_weights = gaussian_filter(weights,sigma=smooth_sigma,truncate=4)
+    segment_average = np.divide(blurred_vals,blurred_weights,out=np.zeros_like(blurred_vals),where=blurred_weights>1e-6)
+
+    #Pixels filled by this segment. Holes wider than the kernel have no weight: use the nearest pixel that has one
+    fill = pixel_segment[y0:y1,x0:x1]==segment
+    no_weight = blurred_weights<=1e-6
+    if np.any(fill & no_weight):
+      __,nearest_weighted = ndimage.distance_transform_edt(no_weight,return_indices=True)
+      segment_average = segment_average[nearest_weighted[0],nearest_weighted[1]]
+    bgnd[y0:y1,x0:x1][fill] = segment_average[fill]
+
+  #Edge lines: lightly smoothed image
+  bgnd[edge_lines] = smoothed[edge_lines]
+
+  return bgnd
+
 def estimate_background_median(frame,median_filter_kernel=31,gaussian_filter_sigma=30,downsample=1):
   """
   Estimate the image background using median followed by Gaussian filtering.
@@ -240,34 +389,12 @@ def estimate_background_median(frame,median_filter_kernel=31,gaussian_filter_sig
 
 @njit(cache=True)
 def estimate_background_CMA_1D(frame,halfwidth=30,reject_threshold=4):
-  """
-  Estimate the image background along rows using a conditional moving average.
-
-  Each row is scanned from left to right. A fixed-length sample buffer is
-  initialized from the first `2*halfwidth` pixels. Pixels that deviate from
-  the current local median by more than `reject_threshold` standard deviations
-  are excluded from the moving sample window.
-
-  Parameters
-  ----------
-  frame : numpy.ndarray
-      Input 2D image.
-  halfwidth : int, optional
-      Half-width of the moving sample window.
-  reject_threshold : float, optional
-      Number of standard deviations used to reject pixels from the moving
-      background sample.
-
-  Returns
-  -------
-  numpy.ndarray
-      Row-wise background estimate with the same shape as the input frame.
-  """
   bgnd = np.zeros(frame.shape,dtype=np.float32)
+  nSamples = 2*halfwidth
 
   for row in range(frame.shape[0]):
     #Preload samples
-    initial_samples = frame[row,0:2*halfwidth]
+    initial_samples = frame[row,0:nSamples]
     median = np.median(initial_samples)
     sigma = np.std(initial_samples)
 
@@ -279,45 +406,53 @@ def estimate_background_CMA_1D(frame,halfwidth=30,reject_threshold=4):
     median = np.median(samples)
     sigma = np.std(samples)
 
+    #Running sums of the samples and their squares, for updating the mean and std without re-summing the window. float64 to limit rounding
+    sample_sum = 0.0
+    sample_sq_sum = 0.0
+    for sample in samples:
+      sample_sum += np.float64(sample)
+      sample_sq_sum += (np.float64(sample)*np.float64(sample))
+
+    #The samples kept in sorted order, so the median is just the middle of the array
+    sorted_samples = np.sort(samples)
+    
+    #samples is a circular buffer: the oldest sample is at oldest_idx, and the new pixel overwrites it
+    oldest_idx = 0
+
     #Step through row pixels
     for col in range(frame.shape[1]):
       if abs(frame[row,col]-median) < reject_threshold*sigma:
-        samples[:-1] = samples[1:] #Shift
-        samples[-1] = frame[row,col] #Replace last element
+        #Update the running sums: add the new pixel, remove the oldest sample
+        new_value = np.float64(frame[row,col])
+        oldest_value = np.float64(samples[oldest_idx])
+        sample_sum += (new_value-oldest_value)
+        sample_sq_sum += (new_value*new_value-oldest_value*oldest_value)
+
+        #Update the sorted samples: remove the oldest sample by shifting everything above it down one place,
+        #then insert the new pixel at its sorted position by shifting everything above it up one place
+        remove_idx = np.searchsorted(sorted_samples,samples[oldest_idx])
+        for k in range(remove_idx,nSamples-1):
+          sorted_samples[k] = sorted_samples[k+1]
+        insert_idx = np.searchsorted(sorted_samples[:nSamples-1],frame[row,col])
+        for k in range(nSamples-1,insert_idx,-1):
+          sorted_samples[k] = sorted_samples[k-1]
+        sorted_samples[insert_idx] = frame[row,col]
+
+        #Overwrite the oldest sample with the new pixel. The next oldest is one place along
+        samples[oldest_idx] = frame[row,col]
+        oldest_idx = (oldest_idx+1)%nSamples
 
         #Update moving sample parameters
-        median = np.median(samples)
-        sigma = np.std(samples)
-        mean = np.mean(samples)
+        #nSamples is even, so the median is the mean of the two middle samples
+        median = 0.5*(np.float64(sorted_samples[nSamples//2-1])+np.float64(sorted_samples[nSamples//2]))
+        mean = sample_sum/nSamples
+        sigma = np.sqrt(max(sample_sq_sum/nSamples-mean*mean,0.0))
 
       bgnd[row,col] = mean
 
   return bgnd
 
 def estimate_background_CMA(frame,halfwidth=30,reject_threshold=4):
-  """
-  Estimate the 2D image background using a conditional moving average.
-
-  Conditional moving-average estimates are calculated in four directions:
-  left-to-right, right-to-left, top-to-bottom, and bottom-to-top. The four
-  directional background estimates are averaged to reduce directional bias
-  in the moving-average calculation.
-
-  Parameters
-  ----------
-  frame : numpy.ndarray
-      Input 2D image.
-  halfwidth : int, optional
-      Half-width of the moving sample window.
-  reject_threshold : float, optional
-      Number of standard deviations used to reject pixels from the moving
-      background sample.
-
-  Returns
-  -------
-  numpy.ndarray
-      Estimated background image with the same shape as the input frame.
-  """
   #Left to right
   bgnd_lr = estimate_background_CMA_1D(frame,halfwidth,reject_threshold)
 
@@ -336,28 +471,6 @@ def estimate_background_CMA(frame,halfwidth=30,reject_threshold=4):
   return bgnd
 
 def compute_threshold_mask(subtracted_frame,low,high,min_seed_size=1):
-  """
-  Compute a hysteresis threshold mask for a background-subtracted image.
-
-  Pixels above the high threshold form signal seeds. Connected pixels above
-  the low threshold are retained when connected to a valid seed.
-
-  Parameters
-  ----------
-  subtracted_frame : numpy.ndarray
-      Background-subtracted 2D image.
-  low : float
-      Lower hysteresis threshold.
-  high : float
-      Upper hysteresis threshold used to define signal seeds.
-  min_seed_size : int, optional
-      Minimum number of connected pixels required for a high-threshold seed.
-
-  Returns
-  -------
-  numpy.ndarray
-      Boolean mask identifying thresholded signal pixels.
-  """
   #Equivalent to a hysteresis threshold but with additional requirements on seed size
   low_mask = subtracted_frame > low
   high_mask = subtracted_frame > high
@@ -539,45 +652,6 @@ def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilati
 
 #######################################################################################################
 def find_clusters(img):
-  """
-  Find and label candidate signal clusters in a 2D image.
-
-  The image is dark-subtracted, if a dark frame is provided, and isolated
-  hot pixels are corrected. The image background is then estimated using
-  either the median-filter or conditional-moving-average (CMA) method and
-  subtracted from the image. The residual image is Gaussian blurred and
-  hysteresis thresholding is used to identify candidate signal pixels.
-  The resulting threshold mask is optionally dilated, and connected pixels
-  are assigned cluster labels.
-
-  If metadata-only processing is enabled, the function returns after
-  background subtraction without performing thresholding or clustering.
-
-  Parameters
-  ----------
-  img : numpy.ndarray
-      Input 2D image. The array is modified in place during processing.
-
-  Returns
-  -------
-  dict
-      Dictionary containing the clustering results and image metadata with
-      the following entries:
-
-      coords : numpy.ndarray
-          Integer array with shape (n_pixels, 2) containing clustered pixel
-          coordinates as (row, column).
-      labels : numpy.ndarray
-          Integer array with shape (n_pixels,) containing the cluster label
-          associated with each coordinate.
-      baseline_estimate : float
-          Median value of the estimated image background.
-      residual_stdev_estimate : float
-          MAD standard deviation of the background-subtracted image before
-          the Gaussian blur used for thresholding.
-      n_hot_pixels : int
-          Number of hot pixels identified and corrected.
-  """
   img = img.astype(np.float32)
   #Set-up
   CONFIG = GLOBALS_DICT["CONFIG"]
@@ -616,6 +690,10 @@ def find_clusters(img):
     bgnd = estimate_background_CMA(img,halfwidth=CONFIG["cma_halfwidth"],reject_threshold=CONFIG["cma_reject_threshold"])
     #We apply this outside our bgnd estimae so we can accelerate the CMA filtering using numba
     bgnd = gaussian_filter(bgnd, sigma=CONFIG["cma_blur_sigma"])
+    
+  #Level set - smooth segments separated by sharp steps. Keeps sharp steps in the background
+  elif CONFIG["bgnd_estimate_type"]=="levelset":
+    bgnd = estimate_background_levelset(img,min_region_size=CONFIG["levelset_min_region_size"],smooth_sigma=CONFIG["levelset_smooth_sigma"])
 
   #Subtract the bgnd
   img -= bgnd
