@@ -132,45 +132,19 @@ def gen_image_stacks(inp_filename, frameNumbers):
     stack_img /= float(nFrames)
   return stack_img
 
-def clean_hot_pixels_median_spike(img, nSigma=5, threshold=100):
-  """
-  Identify and replace isolated hot pixels in an image.
+def clean_hot_pixels_median_spike(img, nSigma=5, threshold=100, offset=0):
 
-  A 3x3 median-filtered image is first subtracted from the input image, and
-  the noise level is estimated from the MAD standard deviation of these
-  residuals. A pixel is identified as hot if its residual exceeds `nSigma`
-  times this noise estimate and its intensity exceeds each of its eight
-  immediate neighbors by more than `threshold`. Edge pixels of the image
-  are not tested.
-
-  Each identified hot pixel is replaced by the mean of its neighboring
-  pixels, excluding any neighbors that were also identified as hot.
-
-  Parameters
-  ----------
-  img : numpy.ndarray
-      Input 2D image.
-  nSigma : float, optional
-      Minimum residual significance required to identify a hot pixel.
-  threshold : float, optional
-      Minimum intensity above each neighboring pixel required to identify
-      a hot pixel.
-
-  Returns
-  -------
-  numpy.ndarray
-      Image with hot pixels cleaned and replaced.
-  int
-      Number of identified hot pixels.
-  """
-  
   #Apply median filter, subtract from image to calculate residual. Calculate std dev on residual img
   local_med = median_filter(img,size=3)
   residual = img - local_med
   noise = mad_std(residual, ignore_nan=True)
 
+  #Shot noise scales as sqrt(level). Scale the frame's noise to the local level, as in find_clusters
+  local_noise = np.sqrt(np.clip(local_med-offset,1,None))
+  local_noise *= noise/np.median(local_noise)
+
   #Find candidate hot pixels from median-filter residual
-  candidates_hot_pixels = residual[1:-1,1:-1] > nSigma*noise
+  candidates_hot_pixels = residual[1:-1,1:-1] > nSigma*local_noise[1:-1,1:-1]
   ys,xs = np.nonzero(candidates_hot_pixels)
   ys += 1
   xs += 1
@@ -201,7 +175,7 @@ def clean_hot_pixels_median_spike(img, nSigma=5, threshold=100):
     valid_neighbors = ~hot_mask[y-1:y+2,x-1:x+2]
     img[y,x] = np.mean(neighborhood[valid_neighbors])
 
-  return img,n_hot_pixels 
+  return img,n_hot_pixels, hot_mask
 
 
 
@@ -657,7 +631,7 @@ def find_clusters(img):
   CONFIG = GLOBALS_DICT["CONFIG"]
 
   #Holds images at various states of processing. Only filled if PLOT_CLUSTERS is set.
-  plot_images = {"raw":None,"dark_and_hot_pix_corrected":None,"bgnd_estimate":None,"bgnd_subtracted":None,"blurred":None,"threshold_mask":None,"coords":None,"labels":None}
+  plot_images = {"raw":None,"dark_and_hot_pix_corrected":None,"hot_pixels":None,"bgnd_estimate":None,"bgnd_subtracted":None,"blurred":None,"threshold_mask":None,"coords":None,"labels":None}
 
   #Store the raw image
   if GLOBALS_DICT["PLOT_CLUSTERS"]:
@@ -672,11 +646,14 @@ def find_clusters(img):
   ###########################
   ##3. Deal with hot pixels##
   ###########################
-  img,n_hot_pixels = clean_hot_pixels_median_spike(img,nSigma=CONFIG["hotPixels_nSigma"],threshold=CONFIG["hotPixels_threshold"])
+  offset = 0 if GLOBALS_DICT["DARK_FRAME"] is not None else CONFIG["camera_offset_adc"]
+  img,n_hot_pixels,hot_mask = clean_hot_pixels_median_spike(img,nSigma=CONFIG["hotPixels_nSigma"],threshold=CONFIG["hotPixels_threshold"],offset=offset)
 
   #Store the hox pixel corrected and dark-corrected image
   if GLOBALS_DICT["PLOT_CLUSTERS"]: 
     plot_images["dark_and_hot_pix_corrected"] = img.copy()
+    plot_images["hot_pixels"] = hot_mask
+    
 
   ##########################
   ##4. Estimate background##
@@ -825,7 +802,8 @@ def integrate_clusters(frame):
   ###########################
   ##3. Deal with hot pixels##
   ###########################
-  img,n_hot_pixels = clean_hot_pixels_median_spike(img,nSigma=CONFIG["hotPixels_nSigma"],threshold=CONFIG["hotPixels_threshold"])
+  offset = 0 if GLOBALS_DICT["DARK_FRAME"] is not None else CONFIG["camera_offset_adc"]
+  img,n_hot_pixels,__ = clean_hot_pixels_median_spike(img,nSigma=CONFIG["hotPixels_nSigma"],threshold=CONFIG["hotPixels_threshold"],offset=offset)
 
   if GLOBALS_DICT["PLOT_INTEGRALS"]:
     plot_images["dark_and_hot_pix_corrected"] = img.copy()

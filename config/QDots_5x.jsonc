@@ -41,5 +41,5 @@
 
     //Dilate clusters in z: add the original pixels of nearby frames in the same stack to each frame
     "z_dilation_setting": "distance",    //"neighbor" (adjacent frames only), "distance", or "off"
-    "z_dilation_distance_um": 15          //Only used when z_dilation_setting is "distance"
+    "z_dilation_distance_um": 20          //Only used when z_dilation_setting is "distance"
 }

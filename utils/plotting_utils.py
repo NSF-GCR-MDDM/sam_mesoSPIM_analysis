@@ -59,6 +59,10 @@ def show_cluster_plots(plot_images):
                   colors="red",
                   linewidths=1.5)
 
+      if title in ["Raw","Clustered on raw"] and plot_images.get("hot_pixels") is not None:
+        hot_ys,hot_xs = np.nonzero(plot_images["hot_pixels"])
+        ax.scatter(hot_xs,hot_ys,s=12,facecolors="none",edgecolors="cyan",linewidths=0.8)
+
     ax.set_title(title)
     ax.axis("off")
     #ax.set_xlim(500,2000)

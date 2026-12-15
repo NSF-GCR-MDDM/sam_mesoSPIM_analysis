@@ -22,8 +22,9 @@ def get_3d_clusters(pixels,image_info,stack_lists):
       current_img = np.zeros_like(prev_img)
 
       #Grab the pixels of this frame. Pixels are written in frame order, so each frame is one block
-      start = np.searchsorted(pixels["pix_frameNum"],frame_num,side="left")
-      end = np.searchsorted(pixels["pix_frameNum"],frame_num,side="right")
+      frame_num_cast = pixels["pix_frameNum"].dtype.type(frame_num)
+      start = np.searchsorted(pixels["pix_frameNum"],frame_num_cast,side="left")
+      end = np.searchsorted(pixels["pix_frameNum"],frame_num_cast,side="right")
       frame_labels = pixels["pix_label2D"][start:end]
       frame_rows = pixels["pix_y"][start:end]
       frame_cols = pixels["pix_x"][start:end]
