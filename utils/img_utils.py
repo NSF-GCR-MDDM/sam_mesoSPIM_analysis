@@ -729,8 +729,8 @@ def find_clusters(img):
 
   #Removed this since our pre-blur thresholding does pretty well
   #Dilate threshold mask
-  #if CONFIG["threshold_mask_dilate_size"]>0:
-  #  threshold_mask = ndimage.binary_dilation(threshold_mask,structure=np.ones((2*CONFIG["threshold_mask_dilate_size"]+1,2*CONFIG["threshold_mask_dilate_size"]+1),dtype=bool))
+  if CONFIG["threshold_mask_dilate_size"]>0:
+    threshold_mask = ndimage.binary_dilation(threshold_mask,structure=np.ones((2*CONFIG["threshold_mask_dilate_size"]+1,2*CONFIG["threshold_mask_dilate_size"]+1),dtype=bool))
 
   #Store blurred and threshold mask if plotting
   if GLOBALS_DICT["PLOT_CLUSTERS"]:
