@@ -216,8 +216,17 @@ if __name__=="__main__":
           frame_info[frameNum].labels = resultsDict["labels"]
 
   #################
-  ##9. Z-dilation##
+  ##9. Z-closing##
   #################
+  #Fills gaps in z without extending clusters. Ignored for stacked images and metadata-only, or if z_closing_distance_um is 0 or missing
+  #Must run after the neighbor filter and bridging, before z-dilation
+  z_closing_distance_um = GLOBALS_DICT["CONFIG"].get("z_closing_distance_um",0)
+  if not args["stack_frames_flag"] and not args["metadata_only_flag"] and z_closing_distance_um>0:
+    frame_info = img_utils.close_clusters_in_z(frame_info,stacked_frame_dict,z_closing_distance_um)
+
+  ##################
+  ##10. Z-dilation##
+  ##################
   #Ignored if we found clusters on stacked images, or if z_dilation_setting is "off". Must run after the neighbor filter and bridging.
   if not args["stack_frames_flag"] and not args["metadata_only_flag"] and GLOBALS_DICT["CONFIG"]["z_dilation_setting"]!="off":
     #Distance is only needed in distance mode
@@ -227,7 +236,7 @@ if __name__=="__main__":
     frame_info = img_utils.dilate_clusters_in_z(frame_info,stacked_frame_dict,GLOBALS_DICT["CONFIG"]["z_dilation_setting"],z_dilation_distance_um)
   
   ##########################
-  ##10. Integrate clusters##
+  ##11. Integrate clusters##
   ##########################
   if not GLOBALS_DICT["METADATA_ONLY"]:
     print("Integrating clusters")
@@ -256,7 +265,7 @@ if __name__=="__main__":
           frame_info[frameNum].n_hot_pixels = resultsDict["n_hot_pixels"]
 
   ######################
-  ##11. 3D clustering##
+  ##12. 3D clustering##
   ######################
   print("Preparing output")
   pixels,images = io_utils.build_output_columns(frame_info)
@@ -278,7 +287,7 @@ if __name__=="__main__":
       pixels[name] = pixels[name][order]  
 
   ######################
-  ##12. Write to file##
+  ##13. Write to file##
   ######################
   print("Writing output files")
   io_utils.write_to_file(args["output_filename"],pixels,images)

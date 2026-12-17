@@ -580,6 +580,14 @@ def bridge_clusters(frame):
     #cluster.slice is the box around the cluster, cluster.image_convex is its hull inside that box
     hull_mask[cluster.slice] = hull_mask[cluster.slice] | cluster.image_convex
 
+  #Dilate after the neighbor filter and hulls, so the filter sees undilated clusters
+  #A square max filter equals a square binary dilation, but runs as two 1D passes
+  if CONFIG["threshold_mask_dilate_size"]>0:
+    hull_mask = ndimage.maximum_filter(hull_mask,size=2*CONFIG["threshold_mask_dilate_size"]+1,mode="constant",cval=0)
+
+  #Relabel. Overlapping or touching hulls become one cluster
+  coords,labels = get_clustered_connected_pixels(hull_mask)
+
   #Relabel. Overlapping or touching hulls become one cluster
   coords,labels = get_clustered_connected_pixels(hull_mask)
 
@@ -704,11 +712,6 @@ def find_clusters(img):
   blurred_noise = mad_std(img, ignore_nan=True) #Different from residual_stdev_estimate since we did a gaussian blur first
   threshold_mask = compute_threshold_mask(img,CONFIG["hysteresis_low_sigma"]*blurred_noise,CONFIG["hysteresis_high_sigma"]*blurred_noise,CONFIG["hysteresis_min_seed_size"])
 
-  #Removed this since our pre-blur thresholding does pretty well
-  #Dilate threshold mask
-  if CONFIG["threshold_mask_dilate_size"]>0:
-    threshold_mask = ndimage.binary_dilation(threshold_mask,structure=np.ones((2*CONFIG["threshold_mask_dilate_size"]+1,2*CONFIG["threshold_mask_dilate_size"]+1),dtype=bool))
-
   #Store blurred and threshold mask if plotting
   if GLOBALS_DICT["PLOT_CLUSTERS"]:
     plot_images["blurred"] = img.copy()
@@ -734,44 +737,7 @@ def find_clusters(img):
 
 #####################################################################################
 def integrate_clusters(frame):
-  """
-  Integrate previously identified signal pixels and calculate image metadata.
 
-  The original image is reloaded and corrected for the dark frame and hot
-  pixels. A Gaussian   interpolation of the unmasked pixels is used to estimate 
-  and subtract the image background.
-
-  The background-subtracted intensity of each pixel in ``frame.coords`` is
-  returned. The image baseline is estimated from corrected, unmasked
-  background pixels, and the residual noise is estimated from unmasked pixels
-  after background subtraction.
-
-  Parameters
-  ----------
-  frame : Frame
-      Frame object containing the frame number, cluster coordinates, and
-      cluster labels.
-
-  Returns
-  -------
-  dict
-      Dictionary containing the integration results and image metadata with
-      the following entries:
-
-      frameNum : int
-          Frame number corresponding to the integrated image.
-      intensities : numpy.ndarray
-          Background-subtracted intensity corresponding to each coordinate
-          in ``frame.coords``.
-      baseline_estimate : float
-          Median intensity of the corrected image using only unmasked
-          background pixels.
-      residual_stdev_estimate : float
-          MAD standard deviation of the background-subtracted image using
-          only unmasked background pixels.
-      n_hot_pixels : int
-          Number of hot pixels identified and corrected.
-  """
   #Set-up
   CONFIG = GLOBALS_DICT["CONFIG"]
   frameNum = frame.frameNum
@@ -861,3 +827,44 @@ def integrate_clusters(frame):
   ##########
   return {"frameNum":frameNum,"intensities":intensities,
           "baseline_estimate":baseline_estimate,"residual_stdev_estimate":residual_stdev_estimate,"n_hot_pixels":n_hot_pixels}
+
+def close_clusters_in_z(frame_info,frame_stack_dict,z_closing_distance_um):
+  #Fill gaps in z: a pixel is added to a frame if it's clustered in some frame within z_closing_distance_um before it
+  #and in some frame within z_closing_distance_um after it. Bridges clusters that drop out for a few frames (e.g. blinking dots)
+  #without extending them past their first and last detected frames
+  print("Closing clusters in z")
+  eps = 1e-6 #to deal with float precision when grouping frames by deltaZ
+
+  #Save original coords so pixels added to one frame don't spread to further frames
+  original_coords = {}
+  for frameNum,frame in frame_info.items():
+    original_coords[frameNum] = frame.coords.copy()
+
+  #Loop over stacks
+  for stack in frame_stack_dict.values():
+    print("On next stack")
+    #z of each frame in this stack, sorted since the stack is sorted
+    stack_zs = np.array([frame_info[frameNum].img_z for frameNum in stack])
+
+    #Loop over frames in the stack
+    for iframe,frameNum in enumerate(tqdm.tqdm(stack)):
+      frame = frame_info[frameNum]
+
+      #First and one-past-last frames within the closing distance. Small tolerance for float rounding
+      start = np.searchsorted(stack_zs,stack_zs[iframe]-z_closing_distance_um-eps,side="left")
+      end = np.searchsorted(stack_zs,stack_zs[iframe]+z_closing_distance_um+eps,side="right")
+
+      #Pixels clustered in this frame or a frame before it within the distance, and in this frame or a frame after it
+      before_mask = np.zeros((frame.nRows,frame.nCols),dtype=bool)
+      for closingFrameNum in stack[start:iframe+1]:
+        closing_coords = original_coords[closingFrameNum]
+        before_mask[closing_coords[:,0],closing_coords[:,1]] = True
+      after_mask = np.zeros((frame.nRows,frame.nCols),dtype=bool)
+      for closingFrameNum in stack[iframe:end]:
+        closing_coords = original_coords[closingFrameNum]
+        after_mask[closing_coords[:,0],closing_coords[:,1]] = True
+
+      #Cluster the closed pixels. This frame's own pixels are in both masks, so they're always kept
+      frame.coords,frame.labels = get_clustered_connected_pixels(before_mask&after_mask)
+
+  return frame_info

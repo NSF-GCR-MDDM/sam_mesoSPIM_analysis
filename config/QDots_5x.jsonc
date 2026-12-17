@@ -29,7 +29,7 @@
     "hysteresis_low_sigma": 3,
     "hysteresis_high_sigma": 4,
     "hysteresis_min_seed_size": 5,
-    "threshold_mask_dilate_size": 3 ,
+    "threshold_mask_dilate_size": 1 ,
 
     //Merge clusters in the same and neighboring frames that are within this many pixels of each other into a single
     //convex hull. Recovers faint track middles between bright ends. Set to 0 to disable
