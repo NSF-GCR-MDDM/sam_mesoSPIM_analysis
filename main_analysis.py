@@ -222,7 +222,7 @@ if __name__=="__main__":
   #Must run after the neighbor filter and bridging, before z-dilation
   z_closing_distance_um = GLOBALS_DICT["CONFIG"].get("z_closing_distance_um",0)
   if not args["stack_frames_flag"] and not args["metadata_only_flag"] and z_closing_distance_um>0:
-    frame_info = img_utils.close_clusters_in_z(frame_info,stacked_frame_dict,z_closing_distance_um)
+      frame_info = cluster_3d_utils.close_clusters_in_z(frame_info,stacked_frame_dict,z_closing_distance_um)
 
   ##################
   ##10. Z-dilation##
@@ -232,8 +232,8 @@ if __name__=="__main__":
     #Distance is only needed in distance mode
     z_dilation_distance_um = 0
     if GLOBALS_DICT["CONFIG"]["z_dilation_setting"]=="distance":
-      z_dilation_distance_um = GLOBALS_DICT["CONFIG"]["z_dilation_distance_um"]
-    frame_info = img_utils.dilate_clusters_in_z(frame_info,stacked_frame_dict,GLOBALS_DICT["CONFIG"]["z_dilation_setting"],z_dilation_distance_um)
+      z_dilation_distance_um = GLOBALS_DICT["CONFIG"]["z_dilation_distance_um"]    
+    frame_info = cluster_3d_utils.dilate_clusters_in_z(frame_info,stacked_frame_dict,GLOBALS_DICT["CONFIG"]["z_dilation_setting"],z_dilation_distance_um)
   
   ##########################
   ##11. Integrate clusters##

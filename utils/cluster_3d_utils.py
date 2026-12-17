@@ -1,6 +1,123 @@
 import numpy as np
 import tqdm
+from utils.img_utils import get_clustered_connected_pixels
 
+def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilation_distance_um):
+  #Extend clusters in z past their ends: a 2D cluster with no pixel clustered in the previous frame starts a run, and its pixels are added
+  #to the frames within the dilation distance before it. One with no pixel clustered in the next frame ends a run, and its pixels are added
+  #to the frames within the distance after it. Clusters that continue on a side add nothing on that side
+  print("Dilating clusters in z")
+  eps = 1e-6 #to deal with float precision when grouping frames by deltaZ
+
+  #Loop over stacks
+  for stack in frame_stack_dict.values():
+    print("On next stack")
+    #z of each frame in this stack, sorted since the stack is sorted
+    stack_zs = np.array([frame_info[frameNum].img_z for frameNum in stack])
+    nFrames = len(stack)
+
+    #Pixels to add to each frame of the stack
+    added_coords = [[] for __ in range(nFrames)]
+
+    #Reused image for checking which of this frame's pixels are clustered in a neighboring frame
+    other_mask = np.zeros((frame_info[stack[0]].nRows,frame_info[stack[0]].nCols),dtype=bool)
+
+    #Loop over frames in the stack
+    for iframe,frameNum in enumerate(tqdm.tqdm(stack)):
+      coords = frame_info[frameNum].coords
+      labels = frame_info[frameNum].labels
+      if len(coords)==0:
+        continue
+      nLabels = labels.max()+1
+
+      #Frames this frame's starting clusters spread back to, and its ending clusters spread forward to. The stack is sorted by z, so these are slices of it
+      if z_dilation_setting=="neighbor":
+        start,end = max(0,iframe-1),min(nFrames,iframe+2)
+      else:
+        #First and one-past-last frames within the dilation distance. Small tolerance for float rounding
+        start = np.searchsorted(stack_zs,stack_zs[iframe]-z_dilation_distance_um-eps,side="left")
+        end = np.searchsorted(stack_zs,stack_zs[iframe]+z_dilation_distance_um+eps,side="right")
+
+      #Clusters starting a run: none of their pixels clustered in the previous frame
+      if iframe==0:
+        starts_run = np.ones(nLabels,dtype=bool)
+      else:
+        prev_coords = frame_info[stack[iframe-1]].coords
+        other_mask[prev_coords[:,0],prev_coords[:,1]] = True
+        starts_run = np.bincount(labels[other_mask[coords[:,0],coords[:,1]]],minlength=nLabels)==0
+        other_mask[prev_coords[:,0],prev_coords[:,1]] = False
+
+      #Clusters ending a run: none of their pixels clustered in the next frame
+      if iframe==nFrames-1:
+        ends_run = np.ones(nLabels,dtype=bool)
+      else:
+        next_coords = frame_info[stack[iframe+1]].coords
+        other_mask[next_coords[:,0],next_coords[:,1]] = True
+        ends_run = np.bincount(labels[other_mask[coords[:,0],coords[:,1]]],minlength=nLabels)==0
+        other_mask[next_coords[:,0],next_coords[:,1]] = False
+
+      #Spread starting clusters back and ending clusters forward
+      start_coords = coords[starts_run[labels]]
+      end_coords = coords[ends_run[labels]]
+      for otherFrame in range(start,iframe):
+        added_coords[otherFrame].append(start_coords)
+      for otherFrame in range(iframe+1,end):
+        added_coords[otherFrame].append(end_coords)
+
+    #Add the spread pixels to each frame and recluster. Clusters connected through added pixels merge into one
+    for iframe,frameNum in enumerate(stack):
+      if len(added_coords[iframe])==0:
+        continue
+      frame = frame_info[frameNum]
+      combined_mask = np.zeros((frame.nRows,frame.nCols),dtype=bool)
+      combined_mask[frame.coords[:,0],frame.coords[:,1]] = True
+      for coords in added_coords[iframe]:
+        combined_mask[coords[:,0],coords[:,1]] = True
+      frame.coords,frame.labels = get_clustered_connected_pixels(combined_mask)
+
+  return frame_info
+
+
+def close_clusters_in_z(frame_info,frame_stack_dict,z_closing_distance_um):
+  #Fill gaps in z: a pixel is added to a frame if it's clustered in some frame within z_closing_distance_um before it
+  #and in some frame within z_closing_distance_um after it. Bridges clusters that drop out for a few frames (e.g. blinking dots)
+  #without extending them past their first and last detected frames
+  print("Closing clusters in z")
+  eps = 1e-6 #to deal with float precision when grouping frames by deltaZ
+
+  #Save original coords so pixels added to one frame don't spread to further frames
+  original_coords = {}
+  for frameNum,frame in frame_info.items():
+    original_coords[frameNum] = frame.coords.copy()
+
+  #Loop over stacks
+  for stack in frame_stack_dict.values():
+    print("On next stack")
+    #z of each frame in this stack, sorted since the stack is sorted
+    stack_zs = np.array([frame_info[frameNum].img_z for frameNum in stack])
+
+    #Loop over frames in the stack
+    for iframe,frameNum in enumerate(tqdm.tqdm(stack)):
+      frame = frame_info[frameNum]
+
+      #First and one-past-last frames within the closing distance. Small tolerance for float rounding
+      start = np.searchsorted(stack_zs,stack_zs[iframe]-z_closing_distance_um-eps,side="left")
+      end = np.searchsorted(stack_zs,stack_zs[iframe]+z_closing_distance_um+eps,side="right")
+
+      #Pixels clustered in this frame or a frame before it within the distance, and in this frame or a frame after it
+      before_mask = np.zeros((frame.nRows,frame.nCols),dtype=bool)
+      for closingFrameNum in stack[start:iframe+1]:
+        closing_coords = original_coords[closingFrameNum]
+        before_mask[closing_coords[:,0],closing_coords[:,1]] = True
+      after_mask = np.zeros((frame.nRows,frame.nCols),dtype=bool)
+      for closingFrameNum in stack[iframe:end]:
+        closing_coords = original_coords[closingFrameNum]
+        after_mask[closing_coords[:,0],closing_coords[:,1]] = True
+
+      #Cluster the closed pixels. This frame's own pixels are in both masks, so they're always kept
+      frame.coords,frame.labels = get_clustered_connected_pixels(before_mask&after_mask)
+
+  return frame_info
 
 def get_3d_clusters(pixels,image_info,stack_lists):
   next_global_cluster_id = 1
