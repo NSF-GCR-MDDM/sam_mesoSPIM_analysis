@@ -498,9 +498,9 @@ def bridge_clusters(frame):
   return {"frameNum":frame.frameNum,"coords":coords,"labels":labels}
 
 def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilation_distance_um):
-  #Extend clusters in z: each pixel is added to the frames within the dilation distance before the first frame and after the last frame
-  #of each run of consecutive frames it's clustered in. Pixels inside a run add nothing, so only the ends of each run are spread
-  #Gaps up to twice the distance still get filled, so after z-closing with a distance at least this large it only extends
+  #Extend clusters in z past their ends: a 2D cluster with no pixel clustered in the previous frame starts a run, and its pixels are added
+  #to the frames within the dilation distance before it. One with no pixel clustered in the next frame ends a run, and its pixels are added
+  #to the frames within the distance after it. Clusters that continue on a side add nothing on that side
   print("Dilating clusters in z")
   eps = 1e-6 #to deal with float precision when grouping frames by deltaZ
 
@@ -520,10 +520,12 @@ def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilati
     #Loop over frames in the stack
     for iframe,frameNum in enumerate(tqdm.tqdm(stack)):
       coords = frame_info[frameNum].coords
+      labels = frame_info[frameNum].labels
       if len(coords)==0:
         continue
+      nLabels = labels.max()+1
 
-      #Frames this frame's run starts spread back to, and its run ends spread forward to. The stack is sorted by z, so these are slices of it
+      #Frames this frame's starting clusters spread back to, and its ending clusters spread forward to. The stack is sorted by z, so these are slices of it
       if z_dilation_setting=="neighbor":
         start,end = max(0,iframe-1),min(nFrames,iframe+2)
       else:
@@ -531,29 +533,31 @@ def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilati
         start = np.searchsorted(stack_zs,stack_zs[iframe]-z_dilation_distance_um-eps,side="left")
         end = np.searchsorted(stack_zs,stack_zs[iframe]+z_dilation_distance_um+eps,side="right")
 
-      #Run starts: pixels not clustered in the previous frame
+      #Clusters starting a run: none of their pixels clustered in the previous frame
       if iframe==0:
-        run_start = coords
+        starts_run = np.ones(nLabels,dtype=bool)
       else:
         prev_coords = frame_info[stack[iframe-1]].coords
         other_mask[prev_coords[:,0],prev_coords[:,1]] = True
-        run_start = coords[~other_mask[coords[:,0],coords[:,1]]]
+        starts_run = np.bincount(labels[other_mask[coords[:,0],coords[:,1]]],minlength=nLabels)==0
         other_mask[prev_coords[:,0],prev_coords[:,1]] = False
 
-      #Run ends: pixels not clustered in the next frame
+      #Clusters ending a run: none of their pixels clustered in the next frame
       if iframe==nFrames-1:
-        run_end = coords
+        ends_run = np.ones(nLabels,dtype=bool)
       else:
         next_coords = frame_info[stack[iframe+1]].coords
         other_mask[next_coords[:,0],next_coords[:,1]] = True
-        run_end = coords[~other_mask[coords[:,0],coords[:,1]]]
+        ends_run = np.bincount(labels[other_mask[coords[:,0],coords[:,1]]],minlength=nLabels)==0
         other_mask[next_coords[:,0],next_coords[:,1]] = False
 
-      #Spread run starts back and run ends forward
+      #Spread starting clusters back and ending clusters forward
+      start_coords = coords[starts_run[labels]]
+      end_coords = coords[ends_run[labels]]
       for otherFrame in range(start,iframe):
-        added_coords[otherFrame].append(run_start)
+        added_coords[otherFrame].append(start_coords)
       for otherFrame in range(iframe+1,end):
-        added_coords[otherFrame].append(run_end)
+        added_coords[otherFrame].append(end_coords)
 
     #Add the spread pixels to each frame and recluster. Clusters connected through added pixels merge into one
     for iframe,frameNum in enumerate(stack):
