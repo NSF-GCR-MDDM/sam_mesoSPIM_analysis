@@ -398,63 +398,6 @@ def interpolate_backgrounds_gaussian(img,bgnd_mask,sigma=40):
 
   return interp_estimate
 
-
-def filter_single_frame_clusters(cluster_info,frame_stack_dict,nRows,nCols):
-  print("Filtering clusters that don't appear in a neighboring frame to reduce noise")
-  #Track how many clusters are removed
-  nRemoved=0
-
-  for stack in frame_stack_dict.values():
-
-    #Warn if neighbor clusters are far apart, with "far" being 20um
-    for i in range(len(stack)-1):
-      dz = abs(cluster_info[stack[i+1]].img_z-cluster_info[stack[i]].img_z)
-      if dz>20:
-        print(f"WARNING: Frames {stack[i]} and {stack[i+1]} are separated by {dz:.1f} um; neighboring-slice filtering may be unreliable")
-
-    #Can't really filter if there's just one frame in the stack
-    if len(stack)==1:
-      continue
-
-    #Step through frameNum
-    for iframe,frameNum in enumerate(stack):
-      #Make blank images to store clusters in current/next frame
-      prevFrame = np.zeros((nRows,nCols),dtype=bool)
-      currentFrame = np.zeros((nRows,nCols),dtype=bool)
-      nextFrame = np.zeros((nRows,nCols),dtype=bool)
-
-      #Populate the previous/current/next frame images
-      if iframe>0:
-        prevCoords = cluster_info[stack[iframe-1]].coords
-        prevFrame[prevCoords[:,0],prevCoords[:,1]] = True
-      currentCoords = cluster_info[stack[iframe]].coords
-      currentFrame[currentCoords[:,0],currentCoords[:,1]] = True
-      if iframe<len(stack)-1:
-        nextCoords = cluster_info[stack[iframe+1]].coords
-        nextFrame[nextCoords[:,0],nextCoords[:,1]] = True
-
-      #Find fixels that show up in current frame and either of neighboring frames
-      overlapFrame = currentFrame & (prevFrame | nextFrame)
-
-      #Get the coords and labels in the current frame
-      coords = cluster_info[frameNum].coords
-      labels = cluster_info[frameNum].labels
-
-      #Which pixels of this frame overlap a neighboring frame
-      pixel_overlaps = overlapFrame[coords[:,0],coords[:,1]]
-
-      #Keep every pixel of any cluster with at least one overlapping pixel
-      overlapping_labels = np.unique(labels[pixel_overlaps])
-      keep_mask = np.isin(labels,overlapping_labels)
-      nRemoved += len(np.unique(labels))-len(overlapping_labels)
-
-      #Remove labels and coords for clusters with no neighboring-frame overlap
-      cluster_info[frameNum].coords = coords[keep_mask]
-      cluster_info[frameNum].labels = labels[keep_mask]
-
-  print(f"Removed {nRemoved} clusters without events in neighboring frames")
-  return cluster_info
-
 def bridge_clusters(frame):
   CONFIG = GLOBALS_DICT["CONFIG"]
 

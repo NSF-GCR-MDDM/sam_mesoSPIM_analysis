@@ -1,6 +1,8 @@
 import numpy as np
 import tqdm
 from utils.img_utils import get_clustered_connected_pixels
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilation_distance_um):
   #Extend clusters in z past their ends: a 2D cluster with no pixel clustered in the previous frame starts a run, and its pixels are added
@@ -230,3 +232,80 @@ def get_stacked_3d_clusters(pixels,stack_lists):
 
     nClusters += nStackClusters
   return pix_label3D
+
+def link_clusters_in_z(frame_info,frame_stack_dict,z_link_distance_um):
+  #Link 2D clusters into 3D events: two clusters are linked if they share a pixel and their frames are within z_link_distance_um
+  #of each other in the same stack (0 links adjacent frames only). Linked clusters form one event. Events made of a single
+  #2D cluster have no support in any other frame and are dropped as noise. With 0, this matches the old neighboring-frame filter
+  print("Linking clusters in z and dropping unlinked clusters")
+  eps = 1e-6 #to deal with float precision when grouping frames by deltaZ
+
+  #Number each 2D cluster across all frames: node = offset of its frame + its label
+  frameNums = list(frame_info.keys())
+  node_offset = {}
+  nNodes = 0
+  for frameNum in frameNums:
+    node_offset[frameNum] = nNodes
+    if len(frame_info[frameNum].labels)>0:
+      nNodes += frame_info[frameNum].labels.max()+1
+
+  #Linked pairs of nodes
+  edges_a = []
+  edges_b = []
+
+  #Loop over stacks
+  for stack in frame_stack_dict.values():
+    print("On next stack")
+    #z of each frame in this stack, sorted since the stack is sorted
+    stack_zs = np.array([frame_info[frameNum].img_z for frameNum in stack])
+    nFrames = len(stack)
+
+    #Reused image holding a later frame's labels +1, so 0 is empty
+    label_img = np.zeros((frame_info[stack[0]].nRows,frame_info[stack[0]].nCols),dtype=np.int64)
+
+    #Loop over frames in the stack. Each pair of frames is checked once, from the earlier frame
+    for iframe,frameNum in enumerate(tqdm.tqdm(stack)):
+      coords = frame_info[frameNum].coords
+      labels = frame_info[frameNum].labels
+      if len(coords)==0:
+        continue
+
+      #Later frames to link to: the next frame, and any further ones within the link distance. Small tolerance for float rounding
+      end = np.searchsorted(stack_zs,stack_zs[iframe]+z_link_distance_um+eps,side="right")
+      end = min(max(end,iframe+2),nFrames)
+
+      for otherFrame in range(iframe+1,end):
+        other_coords = frame_info[stack[otherFrame]].coords
+        other_labels = frame_info[stack[otherFrame]].labels
+        if len(other_coords)==0:
+          continue
+        label_img[other_coords[:,0],other_coords[:,1]] = other_labels+1
+        overlaps = label_img[coords[:,0],coords[:,1]]
+        label_img[other_coords[:,0],other_coords[:,1]] = 0
+
+        #Unique pairs of (this frame's label, other frame's label) that share a pixel
+        hit = overlaps>0
+        pairs = np.unique(np.column_stack((labels[hit],overlaps[hit]-1)),axis=0)
+        edges_a.append(node_offset[frameNum]+pairs[:,0])
+        edges_b.append(node_offset[stack[otherFrame]]+pairs[:,1])
+
+  #Events: connected groups of linked nodes. Events with one node are unlinked
+  edges_a = np.concatenate(edges_a) if len(edges_a)>0 else np.empty(0,dtype=np.int64)
+  edges_b = np.concatenate(edges_b) if len(edges_b)>0 else np.empty(0,dtype=np.int64)
+  graph = coo_matrix((np.ones(len(edges_a),dtype=np.int8),(edges_a,edges_b)),shape=(nNodes,nNodes))
+  __,event_of_node = connected_components(graph,directed=False)
+  unlinked = np.bincount(event_of_node,minlength=event_of_node.max()+1 if nNodes>0 else 0)[event_of_node]==1
+
+  #Remove unlinked clusters from each frame
+  nRemoved = 0
+  for frameNum in frameNums:
+    frame = frame_info[frameNum]
+    if len(frame.labels)==0:
+      continue
+    drop = unlinked[node_offset[frameNum]+frame.labels]
+    nRemoved += len(np.unique(frame.labels[drop]))
+    frame.coords = frame.coords[~drop]
+    frame.labels = frame.labels[~drop]
+
+  print(f"Removed {nRemoved} clusters not linked to a cluster within {z_link_distance_um} um")
+  return frame_info

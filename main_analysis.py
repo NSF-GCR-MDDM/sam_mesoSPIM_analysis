@@ -182,13 +182,15 @@ if __name__=="__main__":
   #Close input file - we will re-open for integrating
   if not args["stack_frames_flag"]:
     inpFile.close()
-
-  ############################################################
-  ##7. Filter out clusters that exist only in a single frame##
-  ############################################################
-  #Ignored if we found clusters on stacked images
+    
+  ######################################################################
+  ##7. Link clusters in z, drop clusters not linked to any other frame##
+  ######################################################################
+  #Ignored if we found clusters on stacked images. Uses the z-closing distance, so blinking clusters within it are kept
+  #0 or missing links adjacent frames only, the same as the old neighboring-frame filter
+  z_closing_distance_um = GLOBALS_DICT["CONFIG"].get("z_closing_distance_um",0)
   if not args["stack_frames_flag"] and not args["metadata_only_flag"] and not args["disable_neighbor_filtering"]:
-    frame_info = img_utils.filter_single_frame_clusters(frame_info,stacked_frame_dict,nRows,nCols)
+    frame_info = cluster_3d_utils.link_clusters_in_z(frame_info,stacked_frame_dict,z_closing_distance_um)
 
   ################################################################
   ##8. Bridge nearby clusters in-plane, smooth with convex hulls##
