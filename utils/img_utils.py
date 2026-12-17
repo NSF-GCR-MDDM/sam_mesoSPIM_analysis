@@ -26,8 +26,8 @@ class Frame:
     self.stack_id = -1 #Which image stack this frame belongs to
     self.stack_idx = -1 #Index of this frame in the stack
 
-    self.coords = np.empty((0,2),dtype=int)
-    self.labels = np.empty((0,),dtype=int)
+    self.coords = np.empty((0,2),dtype=np.uint16)
+    self.labels = np.empty((0,),dtype=np.int32)
     self.intensities = np.empty((0,),dtype=np.float32)
 
     #self.rejected_coords = np.empty((0,2),dtype=int)
@@ -46,7 +46,7 @@ class Frame:
     self.cluster_x_sizes_um = np.empty((0,),dtype=np.float32)
     self.cluster_y_sizes_um = np.empty((0,),dtype=np.float32)
 
-GLOBALS_DICT = None
+    
 def init_worker(globals_dict):
   global GLOBALS_DICT
   GLOBALS_DICT = globals_dict
@@ -503,7 +503,7 @@ def find_clusters(img):
 
   #If we are only calculating baseline/dev, we can return
   if GLOBALS_DICT["METADATA_ONLY"]:
-    return {"coords":np.empty((0,2), dtype=int),"labels":np.empty((0,), dtype=int),"baseline_estimate":baseline_estimate,"residual_stdev_estimate":residual_stdev_estimate,"n_hot_pixels":n_hot_pixels,}
+    return {"coords":np.empty((0,2), dtype=np.uint16),"labels":np.empty((0,), dtype=np.int32),"baseline_estimate":baseline_estimate,"residual_stdev_estimate":residual_stdev_estimate,"n_hot_pixels":n_hot_pixels,}
 
   #Normalize residual by local noise so thresholds are in local sigma. Shot noise scales as sqrt(bgnd)
   bgnd_level = bgnd if GLOBALS_DICT["DARK_FRAME"] is not None else bgnd - CONFIG["camera_offset_adc"]
@@ -518,29 +518,7 @@ def find_clusters(img):
   img = ndimage.gaussian_filter(img, sigma=CONFIG["hysteresis_pre_blur_sigma"])
   
   #Compute hysteresis threshold mask
-  blurred_noise = mad_std(img, ignore_nan=True) #Different from residual_stdev_estimate since we did a gaussian blur first
-  threshold_mask = compute_threshold_mask(img,CONFIG["hysteresis_low_sigma"]*blurred_noise,CONFIG["hysteresis_high_sigma"]*blurred_noise,CONFIG["hysteresis_min_seed_size"])
-
-  #Store blurred and threshold mask if plotting
-  if GLOBALS_DICT["PLOT_CLUSTERS"]:
-    plot_images["blurred"] = img.copy()
-    plot_images["threshold_mask"] = threshold_mask
-
-  ################
-  ##6 clustering##
-  ################
-  #Cluster to join non-contiguous pixels into clusters
-  coords,labels = get_clustered_connected_pixels(threshold_mask)
-
-  if GLOBALS_DICT["PLOT_CLUSTERS"]:
-    plot_images["coords"] = coords
-    plot_images["labels"] = labels
-    plotting_utils.show_cluster_plots(plot_images)
-
-  ##########
-  ##Return##
-  ##########
-  return {"coords":coords,"labels":labels,"baseline_estimate":baseline_estimate,"residual_stdev_estimate":residual_stdev_estimate,"n_hot_pixels":n_hot_pixels}
+  blurred_noise = mad_std(img, ignore_nan=True) #Different from residual_stdev_estimate since we did a gaussian blur
 
 
 #####################################################################################

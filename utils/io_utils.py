@@ -202,11 +202,13 @@ def build_output_columns(frame_info):
 
   frames = [frame_info[frameNum] for frameNum in sorted(frame_info)]
   nClusters = 0
+  nClusters2D = [] #Per frame, counted before the frame's pixels are released
   for frame in frames:
     nPixels = len(frame.coords)
 
     #Consecutive 2D labels, unique across the file
     unique_labels,frame_labels = np.unique(frame.labels,return_inverse=True)
+    nClusters2D.append(len(unique_labels))
     pix_columns["pix_label2D"].append((frame_labels+nClusters).astype(pix_dtypes["pix_label2D"]))
     nClusters += len(unique_labels)
 
@@ -220,8 +222,15 @@ def build_output_columns(frame_info):
     pix_columns["pix_intensity"].append(frame.intensities.astype(pix_dtypes["pix_intensity"]))
     pix_columns["pix_frameNum"].append(np.full(nPixels,frame.frameNum,dtype=pix_dtypes["pix_frameNum"]))
 
+    #This frame's pixels are now in the column pieces. Release them, so frame_info doesn't hold a second copy
+    frame.coords = np.empty((0,2),dtype=np.uint16)
+    frame.labels = np.empty((0,),dtype=np.int32)
+    frame.intensities = np.empty((0,),dtype=np.float32)
 
-  pixels = {name:np.concatenate(arrays).astype(pix_dtypes[name]) for name,arrays in pix_columns.items()}
+  #Join each column's pieces, one column at a time, releasing the pieces as we go. The pieces already have the column's dtype
+  pixels = {}
+  for name in list(pix_columns):
+    pixels[name] = np.concatenate(pix_columns.pop(name))
 
   images = {"img_frameNum":np.array([frame.frameNum for frame in frames],dtype=np.int32),
             "img_stack":np.array([frame.stack_id for frame in frames],dtype=np.int32),
@@ -234,7 +243,7 @@ def build_output_columns(frame_info):
             "img_nHotPixels":np.array([frame.n_hot_pixels for frame in frames],dtype=np.int32),
             "img_baseline":np.array([frame.baseline_estimate for frame in frames],dtype=np.float32),
             "img_baseline_dev":np.array([frame.residual_stdev_estimate for frame in frames],dtype=np.float32),
-            "img_nClusters2D":np.array([len(np.unique(frame.labels)) for frame in frames],dtype=np.int32)}
+            "img_nClusters2D":np.array(nClusters2D,dtype=np.int32)}
 
   return pixels,images
 

@@ -65,7 +65,7 @@ def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilati
         added_coords[otherFrame].append(start_coords)
       for otherFrame in range(iframe+1,end):
         added_coords[otherFrame].append(end_coords)
-        
+
     #Add the spread pixels to each frame and recluster. Clusters connected through added pixels merge into one
     for iframe,frameNum in enumerate(tqdm.tqdm(stack)):
       if len(added_coords[iframe])==0:
@@ -249,7 +249,7 @@ def link_clusters_in_z(frame_info,frame_stack_dict,z_link_distance_um):
   for frameNum in frameNums:
     node_offset[frameNum] = nNodes
     if len(frame_info[frameNum].labels)>0:
-      nNodes += frame_info[frameNum].labels.max()+1
+      nNodes += int(frame_info[frameNum].labels.max())+1
 
   #Linked pairs of nodes
   edges_a = []
@@ -271,7 +271,7 @@ def link_clusters_in_z(frame_info,frame_stack_dict,z_link_distance_um):
       coords = frame_info[frameNum].coords
       if len(coords)==0:
         continue
-      nodes = node_offset[frameNum]+frame_info[frameNum].labels
+      nodes = node_offset[frameNum]+frame_info[frameNum].labels.astype(np.int64)
 
       #Pixels clustered before, in the previous frame or within the link distance
       prev_frame = last_frame[coords[:,0],coords[:,1]]
