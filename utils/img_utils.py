@@ -180,7 +180,7 @@ def estimate_background_levelset(frame,min_region_size=200,smooth_sigma=15.,find
     keep_region = region_sizes>=min_region_size
     keep_region[0] = False #Label 0 is unused, since no pixel is background
     background_mask |= keep_region[regions]
-    
+
   ######################################
   ##2. Split background at sharp steps##
   ######################################
@@ -368,13 +368,14 @@ def get_clustered_connected_pixels(threshold_mask):
   #Label touching signal regions as separate clusters
   labeled_mask,__ = ndimage.label(threshold_mask,structure=np.ones((3,3),dtype=bool))
 
-  coords = np.column_stack(np.nonzero(labeled_mask))
+  #Pixel coordinates fit in uint16 and labels in int32, a third of the memory of the int64 defaults
+  coords = np.column_stack(np.nonzero(labeled_mask)).astype(np.uint16)
 
   if len(coords)==0:
-    return np.empty((0,2),dtype=int),np.empty((0,),dtype=int)
+    return np.empty((0,2),dtype=np.uint16),np.empty((0,),dtype=np.int32)
 
   #zero-index the labels
-  labels = labeled_mask[coords[:,0],coords[:,1]] - 1
+  labels = (labeled_mask[coords[:,0],coords[:,1]] - 1).astype(np.int32)
 
   return coords,labels
 

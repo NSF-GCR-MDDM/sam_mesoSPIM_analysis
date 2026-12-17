@@ -65,9 +65,9 @@ def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilati
         added_coords[otherFrame].append(start_coords)
       for otherFrame in range(iframe+1,end):
         added_coords[otherFrame].append(end_coords)
-
+        
     #Add the spread pixels to each frame and recluster. Clusters connected through added pixels merge into one
-    for iframe,frameNum in enumerate(stack):
+    for iframe,frameNum in enumerate(tqdm.tqdm(stack)):
       if len(added_coords[iframe])==0:
         continue
       frame = frame_info[frameNum]
@@ -234,9 +234,11 @@ def get_stacked_3d_clusters(pixels,stack_lists):
   return pix_label3D
 
 def link_clusters_in_z(frame_info,frame_stack_dict,z_link_distance_um):
-  #Link 2D clusters into 3D events: two clusters are linked if they share a pixel and their frames are within z_link_distance_um
-  #of each other in the same stack (0 links adjacent frames only). Linked clusters form one event. Events made of a single
-  #2D cluster have no support in any other frame and are dropped as noise. With 0, this matches the old neighboring-frame filter
+  #Link 2D clusters into 3D events: two clusters are linked if they share a pixel and their frames are adjacent or within
+  #z_link_distance_um of each other in the same stack (0 links adjacent frames only). Linked clusters form one event. Events made
+  #of a single 2D cluster have no support in any other frame and are dropped as noise. With 0, this matches the old neighboring-frame filter
+  #Each pixel is only linked to the last earlier frame it was clustered in. If two frames within the distance share a pixel,
+  #every frame between them that has the pixel is closer still, so the chain of these links joins them into the same event
   print("Linking clusters in z and dropping unlinked clusters")
   eps = 1e-6 #to deal with float precision when grouping frames by deltaZ
 
@@ -258,36 +260,34 @@ def link_clusters_in_z(frame_info,frame_stack_dict,z_link_distance_um):
     print("On next stack")
     #z of each frame in this stack, sorted since the stack is sorted
     stack_zs = np.array([frame_info[frameNum].img_z for frameNum in stack])
-    nFrames = len(stack)
 
-    #Reused image holding a later frame's labels +1, so 0 is empty
-    label_img = np.zeros((frame_info[stack[0]].nRows,frame_info[stack[0]].nCols),dtype=np.int64)
+    #For each pixel, the last earlier frame (index in the stack) it was clustered in and its node there. -1 is never
+    nRows,nCols = frame_info[stack[0]].nRows,frame_info[stack[0]].nCols
+    last_frame = np.full((nRows,nCols),-1,dtype=np.int64)
+    last_node = np.full((nRows,nCols),-1,dtype=np.int64)
 
-    #Loop over frames in the stack. Each pair of frames is checked once, from the earlier frame
+    #Loop over frames in the stack
     for iframe,frameNum in enumerate(tqdm.tqdm(stack)):
       coords = frame_info[frameNum].coords
-      labels = frame_info[frameNum].labels
       if len(coords)==0:
         continue
+      nodes = node_offset[frameNum]+frame_info[frameNum].labels
 
-      #Later frames to link to: the next frame, and any further ones within the link distance. Small tolerance for float rounding
-      end = np.searchsorted(stack_zs,stack_zs[iframe]+z_link_distance_um+eps,side="right")
-      end = min(max(end,iframe+2),nFrames)
+      #Pixels clustered before, in the previous frame or within the link distance
+      prev_frame = last_frame[coords[:,0],coords[:,1]]
+      prev_node = last_node[coords[:,0],coords[:,1]]
+      seen = prev_frame>=0
+      linked = np.zeros(len(coords),dtype=bool)
+      linked[seen] = (prev_frame[seen]==iframe-1) | (stack_zs[iframe]-stack_zs[prev_frame[seen]]<=z_link_distance_um+eps)
 
-      for otherFrame in range(iframe+1,end):
-        other_coords = frame_info[stack[otherFrame]].coords
-        other_labels = frame_info[stack[otherFrame]].labels
-        if len(other_coords)==0:
-          continue
-        label_img[other_coords[:,0],other_coords[:,1]] = other_labels+1
-        overlaps = label_img[coords[:,0],coords[:,1]]
-        label_img[other_coords[:,0],other_coords[:,1]] = 0
+      #Unique pairs of (this frame's node, earlier node) that share a pixel
+      pairs = np.unique(np.column_stack((nodes[linked],prev_node[linked])),axis=0)
+      edges_a.append(pairs[:,0])
+      edges_b.append(pairs[:,1])
 
-        #Unique pairs of (this frame's label, other frame's label) that share a pixel
-        hit = overlaps>0
-        pairs = np.unique(np.column_stack((labels[hit],overlaps[hit]-1)),axis=0)
-        edges_a.append(node_offset[frameNum]+pairs[:,0])
-        edges_b.append(node_offset[stack[otherFrame]]+pairs[:,1])
+      #This frame is now the last frame for its pixels
+      last_frame[coords[:,0],coords[:,1]] = iframe
+      last_node[coords[:,0],coords[:,1]] = nodes
 
   #Events: connected groups of linked nodes. Events with one node are unlinked
   edges_a = np.concatenate(edges_a) if len(edges_a)>0 else np.empty(0,dtype=np.int64)
