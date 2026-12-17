@@ -14,20 +14,6 @@ from utils import plotting_utils
 import tqdm
 
 class Frame:
-  """
-  Store cluster information and metadata associated with a single image frame.
-
-  Parameters
-  ----------
-  frameNum : int
-      Frame number in the input HDF5 dataset.
-  img_x : float
-      Physical x coordinate associated with the image frame.
-  img_y : float
-      Physical y coordinate associated with the image frame.
-  img_z : float
-      Physical z coordinate associated with the image frame.
-  """
   def __init__(self,frameNum,img_x,img_y,img_z, nRows, nCols, pixel_size_um):
     self.frameNum = frameNum
     self.img_x = img_x
@@ -103,21 +89,6 @@ def assign_stacks(frame_info):
 
 
 def gen_image_stacks(inp_filename, frameNumbers):
-  """
-  Given an input file and a list of frame numbers, return an image of all of the frames averaged together.
-
-  Parameters
-  ----------
-  inp_filename : str
-      Path to the input HDF5 file.
-  frameNumbers : array-like of int
-      Frame numbers to include in the averaged image.
-
-  Returns
-  -------
-  numpy.ndarray
-      Averaged image with shape (n_rows, n_cols) and dtype float32.
-  """
   with h5py.File(inp_filename, "r") as inpFile:
     data = inpFile["data"]
 
@@ -180,48 +151,6 @@ def clean_hot_pixels_median_spike(img, nSigma=5, threshold=100, offset=0):
 
 
 def estimate_background_levelset(frame,min_region_size=200,smooth_sigma=15.,find_sigma=1.5,bin_width_nSigma=2.,step_nSigma=5.):
-  """
-  Estimate the image background as smooth segments separated by sharp steps.
-
-  1. Find background pixels: the image is lightly smoothed (`find_sigma`) and
-     binned in intensity, with bins `bin_width_nSigma` noise sigma wide. In each
-     bin, connected groups of at least `min_region_size` pixels are background.
-     Dots are small groups and are left out. A second set of bins, offset by
-     half a bin, catches regions split across a bin edge.
-  2. Split the background into segments at sharp steps: pixels where the
-     gradient of the lightly smoothed image is above `step_nSigma` times its
-     noise are removed, and the rest is labeled into connected segments.
-     Segments smaller than `min_region_size` are dropped. Long step lines (the
-     edges themselves) use the lightly smoothed image as background.
-  3. Average the unsmoothed image within each segment (`smooth_sigma`), using
-     only that segment's background pixels, so a step between two segments is
-     never smoothed over. Every other pixel (dots) is assigned to the nearest
-     segment and filled from that segment's average.
-
-  Only `min_region_size` and `smooth_sigma` are meant to be set per data set.
-  The others are in units of the measured noise and should not need changing.
-
-  Parameters
-  ----------
-  frame : numpy.ndarray
-      Input 2D image.
-  min_region_size : int, optional
-      Minimum number of connected pixels for a region or segment to count as background,
-      and minimum length in pixels of a step line. Should be well above the size of a dot.
-  smooth_sigma : float, optional
-      Gaussian sigma, in pixels, for averaging within each segment.
-  find_sigma : float, optional
-      Gaussian sigma, in pixels, of the smoothing used only to find regions and steps.
-  bin_width_nSigma : float, optional
-      Intensity bin width, in units of the noise of the lightly smoothed image.
-  step_nSigma : float, optional
-      Gradient threshold for a step, in units of the gradient noise.
-
-  Returns
-  -------
-  numpy.ndarray
-      Estimated background image with the same shape as the input frame.
-  """
   img = frame.astype(np.float32)
 
   #Per-pixel noise from differences of horizontal neighbors. Insensitive to smooth backgrounds and sparse dots
@@ -327,27 +256,6 @@ def estimate_background_levelset(frame,min_region_size=200,smooth_sigma=15.,find
   return bgnd
 
 def estimate_background_median(frame,median_filter_kernel=31,gaussian_filter_sigma=30,downsample=1):
-  """
-  Estimate the image background using median followed by Gaussian filtering.
-
-  Parameters
-  ----------
-  frame : numpy.ndarray
-      Input 2D image.
-  median_filter_kernel : int, optional
-      Kernel size used for the median filter.
-  gaussian_filter_sigma : float, optional
-      Standard deviation of the Gaussian filter applied after median
-      filtering.
-  downsample : int, optional
-      Factor by which the image is downsampled before background estimation.
-      A value of 1 disables downsampling.
-
-  Returns
-  -------
-  numpy.ndarray
-      Estimated background image with the same shape as the input frame.
-  """
   #Stack, calculate bg, subtract
   frame = frame.astype(np.float32, copy=False)
 
@@ -547,7 +455,6 @@ def filter_single_frame_clusters(cluster_info,frame_stack_dict,nRows,nCols):
   print(f"Removed {nRemoved} clusters without events in neighboring frames")
   return cluster_info
 
-
 def bridge_clusters(frame):
   CONFIG = GLOBALS_DICT["CONFIG"]
 
@@ -591,40 +498,72 @@ def bridge_clusters(frame):
   return {"frameNum":frame.frameNum,"coords":coords,"labels":labels}
 
 def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilation_distance_um):
+  #Extend clusters in z: each pixel is added to the frames within the dilation distance before the first frame and after the last frame
+  #of each run of consecutive frames it's clustered in. Pixels inside a run add nothing, so only the ends of each run are spread
+  #Gaps up to twice the distance still get filled, so after z-closing with a distance at least this large it only extends
   print("Dilating clusters in z")
   eps = 1e-6 #to deal with float precision when grouping frames by deltaZ
-
-  #Save original coords so pixels added to one frame don't spread to further frames
-  original_coords = {}
-  for frameNum,frame in frame_info.items():
-    original_coords[frameNum] = frame.coords.copy()
 
   #Loop over stacks
   for stack in frame_stack_dict.values():
     print("On next stack")
     #z of each frame in this stack, sorted since the stack is sorted
     stack_zs = np.array([frame_info[frameNum].img_z for frameNum in stack])
+    nFrames = len(stack)
+
+    #Pixels to add to each frame of the stack
+    added_coords = [[] for __ in range(nFrames)]
+
+    #Reused image for checking which of this frame's pixels are clustered in a neighboring frame
+    other_mask = np.zeros((frame_info[stack[0]].nRows,frame_info[stack[0]].nCols),dtype=bool)
 
     #Loop over frames in the stack
     for iframe,frameNum in enumerate(tqdm.tqdm(stack)):
-      frame = frame_info[frameNum]
+      coords = frame_info[frameNum].coords
+      if len(coords)==0:
+        continue
 
-      #Find the frames in this frame's dilation window, including this frame. The stack is sorted by z, so the window is a slice of it
+      #Frames this frame's run starts spread back to, and its run ends spread forward to. The stack is sorted by z, so these are slices of it
       if z_dilation_setting=="neighbor":
-        dilation_frameNums = stack[max(0,iframe-1):iframe+2]
+        start,end = max(0,iframe-1),min(nFrames,iframe+2)
       else:
         #First and one-past-last frames within the dilation distance. Small tolerance for float rounding
         start = np.searchsorted(stack_zs,stack_zs[iframe]-z_dilation_distance_um-eps,side="left")
         end = np.searchsorted(stack_zs,stack_zs[iframe]+z_dilation_distance_um+eps,side="right")
-        dilation_frameNums = stack[start:end]
 
-      #Project the original pixels of every frame in the dilation window, including this one
+      #Run starts: pixels not clustered in the previous frame
+      if iframe==0:
+        run_start = coords
+      else:
+        prev_coords = frame_info[stack[iframe-1]].coords
+        other_mask[prev_coords[:,0],prev_coords[:,1]] = True
+        run_start = coords[~other_mask[coords[:,0],coords[:,1]]]
+        other_mask[prev_coords[:,0],prev_coords[:,1]] = False
+
+      #Run ends: pixels not clustered in the next frame
+      if iframe==nFrames-1:
+        run_end = coords
+      else:
+        next_coords = frame_info[stack[iframe+1]].coords
+        other_mask[next_coords[:,0],next_coords[:,1]] = True
+        run_end = coords[~other_mask[coords[:,0],coords[:,1]]]
+        other_mask[next_coords[:,0],next_coords[:,1]] = False
+
+      #Spread run starts back and run ends forward
+      for otherFrame in range(start,iframe):
+        added_coords[otherFrame].append(run_start)
+      for otherFrame in range(iframe+1,end):
+        added_coords[otherFrame].append(run_end)
+
+    #Add the spread pixels to each frame and recluster. Clusters connected through added pixels merge into one
+    for iframe,frameNum in enumerate(stack):
+      if len(added_coords[iframe])==0:
+        continue
+      frame = frame_info[frameNum]
       combined_mask = np.zeros((frame.nRows,frame.nCols),dtype=bool)
-      for dilationFrameNum in dilation_frameNums:
-        dilation_coords = original_coords[dilationFrameNum]
-        combined_mask[dilation_coords[:,0],dilation_coords[:,1]] = True
-
-      #Cluster the projected pixels. Clusters connected through pixels from the window merge into one
+      combined_mask[frame.coords[:,0],frame.coords[:,1]] = True
+      for coords in added_coords[iframe]:
+        combined_mask[coords[:,0],coords[:,1]] = True
       frame.coords,frame.labels = get_clustered_connected_pixels(combined_mask)
 
   return frame_info
@@ -729,7 +668,6 @@ def find_clusters(img):
   ##Return##
   ##########
   return {"coords":coords,"labels":labels,"baseline_estimate":baseline_estimate,"residual_stdev_estimate":residual_stdev_estimate,"n_hot_pixels":n_hot_pixels}
-
 
 
 #####################################################################################
