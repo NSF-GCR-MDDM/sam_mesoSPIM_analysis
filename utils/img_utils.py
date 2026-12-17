@@ -518,8 +518,29 @@ def find_clusters(img):
   img = ndimage.gaussian_filter(img, sigma=CONFIG["hysteresis_pre_blur_sigma"])
   
   #Compute hysteresis threshold mask
-  blurred_noise = mad_std(img, ignore_nan=True) #Different from residual_stdev_estimate since we did a gaussian blur
+  blurred_noise = mad_std(img, ignore_nan=True) #Different from residual_stdev_estimate since we did a gaussian blur first
+  threshold_mask = compute_threshold_mask(img,CONFIG["hysteresis_low_sigma"]*blurred_noise,CONFIG["hysteresis_high_sigma"]*blurred_noise,CONFIG["hysteresis_min_seed_size"])
 
+  #Store blurred and threshold mask if plotting
+  if GLOBALS_DICT["PLOT_CLUSTERS"]:
+    plot_images["blurred"] = img.copy()
+    plot_images["threshold_mask"] = threshold_mask
+
+  ################
+  ##6 clustering##
+  ################
+  #Cluster to join non-contiguous pixels into clusters
+  coords,labels = get_clustered_connected_pixels(threshold_mask)
+
+  if GLOBALS_DICT["PLOT_CLUSTERS"]:
+    plot_images["coords"] = coords
+    plot_images["labels"] = labels
+    plotting_utils.show_cluster_plots(plot_images)
+
+  ##########
+  ##Return##
+  ##########
+  return {"coords":coords,"labels":labels,"baseline_estimate":baseline_estimate,"residual_stdev_estimate":residual_stdev_estimate,"n_hot_pixels":n_hot_pixels}
 
 #####################################################################################
 def integrate_clusters(frame):
