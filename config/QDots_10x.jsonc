@@ -38,8 +38,9 @@
     //We mask out signal regions and then interpolate backgrounds inside the masked regions with a gaussian filter
     "bgnd_mask_dilate_size": 3,
     "bgnd_interpolation_sigma":15,
-
+    
     //Dilate clusters in z: add the original pixels of nearby frames in the same stack to each frame
-    "z_dilation_setting": "distance",    //"neighbor" (adjacent frames only), "distance", or "off"
-    "z_dilation_distance_um": 20          //Only used when z_dilation_setting is "distance"
+    "z_closing_distance_um": 11,       //Fill gaps in z where a pixel is clustered within this distance both before and after. 0 is off
+    "z_dilation_setting": "distance",       //"neighbor" (adjacent frames only), "distance", or "off"
+    "z_dilation_distance_um": 5         //Only used when z_dilation_setting is "distance"
 }

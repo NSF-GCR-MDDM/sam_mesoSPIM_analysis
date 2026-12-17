@@ -588,9 +588,6 @@ def bridge_clusters(frame):
   #Relabel. Overlapping or touching hulls become one cluster
   coords,labels = get_clustered_connected_pixels(hull_mask)
 
-  #Relabel. Overlapping or touching hulls become one cluster
-  coords,labels = get_clustered_connected_pixels(hull_mask)
-
   return {"frameNum":frame.frameNum,"coords":coords,"labels":labels}
 
 def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilation_distance_um):
