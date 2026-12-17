@@ -1,5 +1,5 @@
 {
-    "n_cpu":23,
+    "n_cpu":11,
     "camera_offset_adc": 200, //Only used if no dark frame is present
 
     //Remove hot pixel settings. Requires point to be nSigma*noise higher than surroundings and threshold greater than 8 nearest neighbors

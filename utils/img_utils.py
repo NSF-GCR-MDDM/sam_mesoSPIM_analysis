@@ -173,15 +173,14 @@ def estimate_background_levelset(frame,min_region_size=200,smooth_sigma=15.,find
   lowest = np.min(smoothed)
   for offset in [0,0.5*bin_width]:
     bin_index = np.floor((smoothed-lowest+offset)/bin_width).astype(np.int64)
-    #Skip bins with too few pixels in the whole image to hold a region
-    bin_counts = np.bincount(bin_index.ravel())
-    for this_bin in np.flatnonzero(bin_counts>=min_region_size):
-      labels,__ = ndimage.label(bin_index==this_bin)
-      region_sizes = np.bincount(labels.ravel())
-      keep_label = region_sizes>=min_region_size
-      keep_label[0] = False #Label 0 is everything outside the bin
-      background_mask |= keep_label[labels]
-
+    #Connected regions of pixels in the same bin, for all bins in one pass. background=-1 since no pixel is background.
+    #connectivity=1 is the same 4-connected neighborhood as ndimage.label's default
+    regions = measure.label(bin_index,background=-1,connectivity=1)
+    region_sizes = np.bincount(regions.ravel())
+    keep_region = region_sizes>=min_region_size
+    keep_region[0] = False #Label 0 is unused, since no pixel is background
+    background_mask |= keep_region[regions]
+    
   ######################################
   ##2. Split background at sharp steps##
   ######################################
