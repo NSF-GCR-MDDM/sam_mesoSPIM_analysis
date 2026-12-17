@@ -182,7 +182,7 @@ if __name__=="__main__":
   #Close input file - we will re-open for integrating
   if not args["stack_frames_flag"]:
     inpFile.close()
-    
+
   ######################################################################
   ##7. Link clusters in z, drop clusters not linked to any other frame##
   ######################################################################
@@ -192,8 +192,16 @@ if __name__=="__main__":
   if not args["stack_frames_flag"] and not args["metadata_only_flag"] and not args["disable_neighbor_filtering"]:
     frame_info = cluster_3d_utils.link_clusters_in_z(frame_info,stacked_frame_dict,z_closing_distance_um)
 
+  #################
+  ##8. Z-closing##
+  #################
+  #Fills gaps in z without extending clusters. Ignored for stacked images and metadata-only, or if z_closing_distance_um is 0 or missing
+  #Runs on the raw clusters, before bridging and hulls
+  if not args["stack_frames_flag"] and not args["metadata_only_flag"] and z_closing_distance_um>0:
+    frame_info = cluster_3d_utils.close_clusters_in_z(frame_info,stacked_frame_dict,z_closing_distance_um)
+
   ################################################################
-  ##8. Bridge nearby clusters in-plane, smooth with convex hulls##
+  ##9. Bridge nearby clusters in-plane, smooth with convex hulls##
   ################################################################
   #Must run after the neighbor filter. bridge_max_distance_px of 0 hulls each cluster individually
   if not args["metadata_only_flag"]:
@@ -217,15 +225,6 @@ if __name__=="__main__":
           frame_info[frameNum].coords = resultsDict["coords"]
           frame_info[frameNum].labels = resultsDict["labels"]
 
-  #################
-  ##9. Z-closing##
-  #################
-  #Fills gaps in z without extending clusters. Ignored for stacked images and metadata-only, or if z_closing_distance_um is 0 or missing
-  #Must run after the neighbor filter and bridging, before z-dilation
-  z_closing_distance_um = GLOBALS_DICT["CONFIG"].get("z_closing_distance_um",0)
-  if not args["stack_frames_flag"] and not args["metadata_only_flag"] and z_closing_distance_um>0:
-      frame_info = cluster_3d_utils.close_clusters_in_z(frame_info,stacked_frame_dict,z_closing_distance_um)
-
   ##################
   ##10. Z-dilation##
   ##################
@@ -234,9 +233,9 @@ if __name__=="__main__":
     #Distance is only needed in distance mode
     z_dilation_distance_um = 0
     if GLOBALS_DICT["CONFIG"]["z_dilation_setting"]=="distance":
-      z_dilation_distance_um = GLOBALS_DICT["CONFIG"]["z_dilation_distance_um"]    
+      z_dilation_distance_um = GLOBALS_DICT["CONFIG"]["z_dilation_distance_um"]
     frame_info = cluster_3d_utils.dilate_clusters_in_z(frame_info,stacked_frame_dict,GLOBALS_DICT["CONFIG"]["z_dilation_setting"],z_dilation_distance_um)
-  
+    
   ##########################
   ##11. Integrate clusters##
   ##########################
