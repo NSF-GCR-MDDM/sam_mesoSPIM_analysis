@@ -79,7 +79,6 @@ def dilate_clusters_in_z(frame_info,frame_stack_dict,z_dilation_setting,z_dilati
 
   return frame_info
 
-
 def close_clusters_in_z(frame_info,frame_stack_dict,z_closing_distance_um):
   #Fill gaps in z: a pixel is added to a frame if it's clustered in some frame within z_closing_distance_um before it
   #and in some frame within z_closing_distance_um after it. Bridges clusters that drop out for a few frames (e.g. blinking dots)
@@ -196,18 +195,20 @@ def get_3d_clusters(pixels,image_info,stack_lists):
       prev_img = current_img
 
   #Follow the merges, so each 2D cluster gets the 3D cluster it ended up in
-  n_2d_clusters = len(np.unique(pixels["pix_label2D"]))
+  #2D labels are consecutive from 0 (see build_output_columns), so the number of 2D clusters is the largest label + 1
+  n_2d_clusters = int(pixels["pix_label2D"].max())+1 if len(pixels["pix_label2D"])>0 else 0
   label3D_of_2D = np.zeros(n_2d_clusters,dtype=np.int32)
   for label,cluster_id in twoD_to_3D.items():
     while cluster_id in merged_into:
       cluster_id = merged_into[cluster_id]
     label3D_of_2D[label] = cluster_id
 
-  #Renumber 3D labels consecutively from 0, like the 2D labels
+  #Renumber 3D labels consecutively from 0, like the 2D labels. Cast to int32, so the per-pixel lookup below is int32 too
   _,label3D_of_2D = np.unique(label3D_of_2D,return_inverse=True)
+  label3D_of_2D = label3D_of_2D.astype(np.int32)
 
   #Each pixel gets the 3D label of its 2D cluster
-  pix_label3D = label3D_of_2D[pixels["pix_label2D"]].astype(np.int32)
+  pix_label3D = label3D_of_2D[pixels["pix_label2D"]]
   return pix_label3D
 
 def get_stacked_3d_clusters(pixels,stack_lists):
