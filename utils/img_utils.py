@@ -46,7 +46,7 @@ class Frame:
     self.cluster_x_sizes_um = np.empty((0,),dtype=np.float32)
     self.cluster_y_sizes_um = np.empty((0,),dtype=np.float32)
 
-    
+GLOBALS_DICT = None
 def init_worker(globals_dict):
   global GLOBALS_DICT
   GLOBALS_DICT = globals_dict

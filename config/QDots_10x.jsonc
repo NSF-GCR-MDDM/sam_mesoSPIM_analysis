@@ -27,7 +27,7 @@
     //threshold. Then includes connected pixels above lower threshold
     "hysteresis_pre_blur_sigma": 2,
     "hysteresis_low_sigma": 3,
-    "hysteresis_high_sigma": 4,
+    "hysteresis_high_sigma": 5,
     "hysteresis_min_seed_size": 5,
     "threshold_mask_dilate_size": 1,
 
