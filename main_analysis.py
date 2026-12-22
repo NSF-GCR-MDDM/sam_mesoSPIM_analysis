@@ -236,6 +236,9 @@ if __name__=="__main__":
       z_dilation_distance_um = GLOBALS_DICT["CONFIG"]["z_dilation_distance_um"]
     frame_info = cluster_3d_utils.dilate_clusters_in_z(frame_info,stacked_frame_dict,GLOBALS_DICT["CONFIG"]["z_dilation_setting"],z_dilation_distance_um)
     
+  import os
+  import resource
+  print(f"Peak memory so far: {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1e6:.1f} GB")
   ##########################
   ##11. Integrate clusters##
   ##########################
@@ -265,12 +268,15 @@ if __name__=="__main__":
           frame_info[frameNum].residual_stdev_estimate = resultsDict["residual_stdev_estimate"]
           frame_info[frameNum].n_hot_pixels = resultsDict["n_hot_pixels"]
 
+  print(f"Peak memory so far: {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1e6:.1f} GB")
   ######################
   ##12. 3D clustering##
   ######################
   print("Preparing output")
   pixels,images = io_utils.build_output_columns(frame_info)
   del frame_info #Free up memory after forming output
+
+  print(f"Peak memory so far: {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1e6:.1f} GB")
 
   #Skipped for metadata-only, where pix_label3D stays -1
   if not args["metadata_only_flag"]:
@@ -282,10 +288,14 @@ if __name__=="__main__":
       pixels["pix_label3D"] = cluster_3d_utils.get_3d_clusters(pixels,images,stacked_frame_dict)
     print(f"Reduced {pixels['pix_label2D'].max()+1} 2D clusters to {pixels['pix_label3D'].max()+1} 3D clusters")
 
+    print(f"Peak memory so far: {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1e6:.1f} GB")
+    
     #Write pixels grouped by 3D cluster, in frame order within each cluster. Stable, so the existing frame order is kept
     order = np.argsort(pixels["pix_label3D"],kind="stable")
     for name in pixels:
       pixels[name] = pixels[name][order]  
+    
+    print(f"Peak memory so far: {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1e6:.1f} GB")
 
   ######################
   ##13. Write to file##
